@@ -3,17 +3,19 @@ TODO
 ----
 freq. response calculations
 refresh lines without refreshing whole plot
-export df's
 """
 import pandas as pd
 import numpy as np
 import math
+import os
+import csv
+import locale
 from matplotlib import pyplot as plt
 from matplotlib.ticker import AutoMinorLocator, MaxNLocator
 from scipy.interpolate import make_interp_spline, BSpline, PchipInterpolator #interpolation
 from scipy.optimize import brentq
 from tkinter import *
-from tkinter import ttk
+from tkinter import ttk, filedialog, messagebox
 from PIL import Image, ImageTk
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
@@ -78,7 +80,7 @@ class mclass:
         self.cmb_valve.bind('<<ComboboxSelected>>', self.valve_changed)
 
         # Vs
-        self.lbl_supply = Label(window, text="Vsupply, V", font=('Courier New', 12), background=self.window['bg'], width=20, anchor='w')
+        self.lbl_supply = Label(window, text="Vsupply (B+), V", font=('Courier New', 12), background=self.window['bg'], width=20, anchor='w')
         self.lbl_supply.grid(row=2, column=0, rowspan=1, sticky=W, padx=50, pady=5)
         self.str_supply = StringVar()
         self.str_supply.set(DEFAULT_VSUPPLY)
@@ -99,83 +101,90 @@ class mclass:
         self.etr_Rk = Entry(window, textvariable=self.str_Rk, font=('Courier New', 12), width=15, background='misty rose')
         self.etr_Rk.grid(row=4, column=1, rowspan=1, sticky=W, padx=2, pady=5)
 
-        self.lbl_Vq = Label(window, text="Vq, V", font=('Courier New', 12), background=self.window['bg'])
+        self.lbl_Vq = Label(window, text="Vak (Vq), V", font=('Courier New', 12), background=self.window['bg'])
         self.lbl_Vq.grid(row=5, column=0, rowspan=1, sticky=W, padx=50, pady=5)
         self.str_Vq = StringVar()
         self.lbl_Vqval = Label(window, textvariable=self.str_Vq, font=('Courier New', 12), width=15, anchor="w")
         self.lbl_Vqval.grid(row=5, column=1, rowspan=1, sticky=W, padx=2, pady=5)
 
+        # anode to ground: what a multimeter reads
+        self.lbl_Vag = Label(window, text="Va to ground, V", font=('Courier New', 12), background=self.window['bg'])
+        self.lbl_Vag.grid(row=6, column=0, rowspan=1, sticky=W, padx=50, pady=5)
+        self.str_Vag = StringVar()
+        self.lbl_Vagval = Label(window, textvariable=self.str_Vag, font=('Courier New', 12), width=15, anchor="w")
+        self.lbl_Vagval.grid(row=6, column=1, rowspan=1, sticky=W, padx=2, pady=5)
+
         self.lbl_Iq = Label(window, text="Iq, mA", font=('Courier New', 12), background=self.window['bg'])
-        self.lbl_Iq.grid(row=6, column=0, rowspan=1, sticky=W, padx=50, pady=5)
+        self.lbl_Iq.grid(row=7, column=0, rowspan=1, sticky=W, padx=50, pady=5)
         self.str_Iq = StringVar()
         self.lbl_Iqval = Label(window, textvariable=self.str_Iq, font=('Courier New', 12), width=15, anchor="w")
-        self.lbl_Iqval.grid(row=6, column=1, rowspan=1, sticky=W, padx=2, pady=5)
+        self.lbl_Iqval.grid(row=7, column=1, rowspan=1, sticky=W, padx=2, pady=5)
 
         self.lbl_Vgk = Label(window, text="Vgk, V", font=('Courier New', 12), background=self.window['bg'])
-        self.lbl_Vgk.grid(row=7, column=0, rowspan=1, sticky=W, padx=50, pady=5)
+        self.lbl_Vgk.grid(row=8, column=0, rowspan=1, sticky=W, padx=50, pady=5)
         self.str_Vgk = StringVar()
         self.lbl_Vgkval = Label(window, textvariable=self.str_Vgk, font=('Courier New', 12), width=15, anchor="w")
-        self.lbl_Vgkval.grid(row=7, column=1, rowspan=1, sticky=W, padx=2, pady=5)
+        self.lbl_Vgkval.grid(row=8, column=1, rowspan=1, sticky=W, padx=2, pady=5)
 
         self.lbl_Xmax = Label(window, text="Xmax, V", font=('Courier New', 12), background=self.window['bg'])
-        self.lbl_Xmax.grid(row=8, column=0, rowspan=1, sticky=W, padx=50, pady=5)
+        self.lbl_Xmax.grid(row=9, column=0, rowspan=1, sticky=W, padx=50, pady=5)
         self.str_Xmax = StringVar()
         self.str_Xmax.set(DEFAULT_XMAX)
         self.etr_Xmax = Entry(window, textvariable=self.str_Xmax, font=('Courier New', 12), width=15, background='misty rose')
-        self.etr_Xmax.grid(row=8, column=1, rowspan=1, sticky=W, padx=2, pady=5)
+        self.etr_Xmax.grid(row=9, column=1, rowspan=1, sticky=W, padx=2, pady=5)
 
         self.lbl_Ymax = Label(window, text="Ymax, mA", font=('Courier New', 12), background=self.window['bg'])
-        self.lbl_Ymax.grid(row=9, column=0, rowspan=1, sticky=W, padx=50, pady=5)
+        self.lbl_Ymax.grid(row=10, column=0, rowspan=1, sticky=W, padx=50, pady=5)
         self.str_Ymax = StringVar()
         self.str_Ymax.set(DEFAULT_YMAX)
         self.etr_Ymax = Entry(window, textvariable=self.str_Ymax, font=('Courier New', 12), width=15, background='misty rose')
-        self.etr_Ymax.grid(row=9, column=1, rowspan=1, sticky=W, padx=2, pady=5)
+        self.etr_Ymax.grid(row=10, column=1, rowspan=1, sticky=W, padx=2, pady=5)
 
         self.lbl_ck = Label(window, text="Ck, uF", font=('Courier New', 12), background=self.window['bg'])
-        self.lbl_ck.grid(row=10, column=0, rowspan=1, sticky=W, padx=50, pady=5)
+        self.lbl_ck.grid(row=11, column=0, rowspan=1, sticky=W, padx=50, pady=5)
         self.str_ck = StringVar()
         #self.str_ck.set(DEFAULT_CK)
         self.etr_ck = Entry(window, textvariable=self.str_ck, font=('Courier New', 12), width=15)
-        self.etr_ck.grid(row=10, column=1, rowspan=1, sticky=W, padx=2, pady=5)
+        self.etr_ck.grid(row=11, column=1, rowspan=1, sticky=W, padx=2, pady=5)
 
         self.lbl_rl = Label(window, text="Rl, ohms", font=('Courier New', 12), background=self.window['bg'])
-        self.lbl_rl.grid(row=11, column=0, rowspan=1, sticky=W, padx=50, pady=5)
+        self.lbl_rl.grid(row=12, column=0, rowspan=1, sticky=W, padx=50, pady=5)
         self.str_rl = StringVar()
         self.str_rl.set(DEFAULT_RL)
         self.etr_rl = Entry(window, textvariable=self.str_rl, font=('Courier New', 12), width=15, background='misty rose')
-        self.etr_rl.grid(row=11, column=1, rowspan=1, sticky=W, padx=2, pady=5)
+        self.etr_rl.grid(row=12, column=1, rowspan=1, sticky=W, padx=2, pady=5)
 
         # input signal
         self.lbl_inputsignal = Label(window, text="input signal, mVpp", font=('Courier New', 12), background=self.window['bg'], width=18)
-        self.lbl_inputsignal.grid(row=12, column=0, rowspan=1, sticky=W, padx=50, pady=5)
+        self.lbl_inputsignal.grid(row=13, column=0, rowspan=1, sticky=W, padx=50, pady=5)
         self.str_inputsignal = StringVar()
         self.str_inputsignal.set(DEFAULT_INPUTSIGNAL)
         self.etr_inputsignal = Entry(window, textvariable=self.str_inputsignal, font=('Courier New', 12), width=15, background='misty rose')
-        self.etr_inputsignal.grid(row=12, column=1, rowspan=1, sticky=W, padx=2, pady=5)
+        self.etr_inputsignal.grid(row=13, column=1, rowspan=1, sticky=W, padx=2, pady=5)
 
         # Rg
         self.lbl_rg = Label(window, text="Rg, ohms", font=('Courier New', 12), background=self.window['bg'])
-        self.lbl_rg.grid(row=13, column=0, rowspan=1, sticky=W, padx=50, pady=5)
+        self.lbl_rg.grid(row=14, column=0, rowspan=1, sticky=W, padx=50, pady=5)
         self.str_rg = StringVar()
         self.str_rg.set(DEFAULT_RG)
         self.etr_rg = Entry(window, textvariable=self.str_rg, font=('Courier New', 12), width=15)
-        self.etr_rg.grid(row=13, column=1, rowspan=1, sticky=W, padx=2, pady=5)
+        self.etr_rg.grid(row=14, column=1, rowspan=1, sticky=W, padx=2, pady=5)
 
         # Co
         self.lbl_co = Label(window, text="Co, nF", font=('Courier New', 12), background=self.window['bg'])
-        self.lbl_co.grid(row=14, column=0, rowspan=1, sticky=W, padx=50, pady=5)
+        self.lbl_co.grid(row=15, column=0, rowspan=1, sticky=W, padx=50, pady=5)
         self.str_co = StringVar()
         self.str_co.set(DEFAULT_CO)
         self.etr_co = Entry(window, textvariable=self.str_co, font=('Courier New', 12), width=15)
-        self.etr_co.grid(row=14, column=1, rowspan=1, sticky=W, padx=2, pady=5)
+        self.etr_co.grid(row=15, column=1, rowspan=1, sticky=W, padx=2, pady=5)
 
         # Cf
         self.lbl_cf = Label(window, text="Cf, pF", font=('Courier New', 12), background=self.window['bg'])
-        self.lbl_cf.grid(row=15, column=0, rowspan=1, sticky=W, padx=50, pady=5)
+        self.lbl_cf.grid(row=16, column=0, rowspan=1, sticky=W, padx=50, pady=5)
         self.str_cf = StringVar()
         #self.str_cf.set(DEFAULT_CF)
         self.etr_cf = Entry(window, textvariable=self.str_cf, font=('Courier New', 12), width=15)
-        self.etr_cf.grid(row=15, column=1, rowspan=1, sticky=W, padx=2, pady=5)
+        self.etr_cf.grid(row=16, column=1, rowspan=1, sticky=W, padx=2, pady=5)
 
 
         # bottom frame
@@ -226,7 +235,7 @@ class mclass:
 
         # cursor position
         self.txt_coordinates = Text(fm, bd=0, bg=window['bg'], fg='red', height=1, wrap="none", state="normal", font=('Courier New', 12), background=self.window['bg'])
-        self.txt_coordinates.grid(row = 6, column = 0, columnspan=10, sticky='W')
+        self.txt_coordinates.grid(row = 2, column = 2, columnspan=50, padx=40, sticky='W')
         self.txt_coordinates.config(highlightthickness = 0, borderwidth=0)
         self.txt_coordinates.config(state=DISABLED)
 
@@ -273,6 +282,7 @@ class mclass:
         self.swingl = NONE
         self.swingr = NONE
         self.swing_msg = ''
+        self.results = []
 
         # Read XMAX and YMAX from specs
         #self.updateMaxXY()
@@ -286,6 +296,11 @@ class mclass:
         self.change_state()
 
     def valve_changed(self, event):
+        error = self.check_valve(self.str_valve.get())
+        if error != '':
+            self.str_specs.set('Specs: ')
+            self.show_error(error)
+            return
         self.updateMaxXY()
         self.change_state()
         valve = self.str_valve.get()
@@ -326,8 +341,59 @@ class mclass:
         self.fig.canvas.draw()
         self.fig.canvas.flush_events()
 
+    # save the plot (.png) and the parameters and results (.csv), with the same name
     def export(self):
-        pass
+        # a value could have been typed without pressing Enter, or the plot could be cleared
+        self.change_state()
+        if len(self.results) == 0:
+            messagebox.showerror('Export', 'Nothing to export. ' + self.str_calculations.get())
+            return
+
+        # both files are checked below, so the dialog doesn't ask to overwrite
+        name = filedialog.asksaveasfilename(title='Export plot (.png) and results (.csv)', initialfile=self.str_valve.get(),
+                                            filetypes=[('PNG and CSV', '*.png')], confirmoverwrite=False)
+        if not name: return
+        base, ext = os.path.splitext(name)
+        if ext.lower() not in ('.png', '.csv'): base = name
+        files = [base + '.png', base + '.csv']
+
+        existing = [f for f in files if os.path.exists(f)]
+        if existing and not messagebox.askyesno('Export', 'Replace existing files?\n\n' + '\n'.join(existing)): return
+        try:
+            self.export_csv(files[1])
+            self.fig.savefig(files[0], format='png', dpi=150)
+        except OSError as e:
+            messagebox.showerror('Export', 'Could not save. Is the file open in another program?\n\n%s' % e)
+            return
+        messagebox.showinfo('Export', 'Saved:\n\n' + '\n'.join(files))
+
+    # spreadsheets expect ; as separator where the decimal point is a comma
+    def get_decimal_point(self):
+        previous = locale.setlocale(locale.LC_NUMERIC)
+        try:
+            locale.setlocale(locale.LC_NUMERIC, '')
+            return locale.localeconv()['decimal_point']
+        except locale.Error:
+            return '.'
+        finally:
+            locale.setlocale(locale.LC_NUMERIC, previous)
+
+    def export_csv(self, filename):
+        # parameters, as they were typed
+        rows = [('Valve', self.str_valve.get(), '')]
+        for name, var, unit in (('Vsupply (B+)', self.str_supply, 'V'), ('Ra', self.str_Ra, 'ohms'), ('Rk', self.str_Rk, 'ohms'),
+                                ('Ck', self.str_ck, 'uF'), ('Rl', self.str_rl, 'ohms'), ('Input signal', self.str_inputsignal, 'mVpp'),
+                                ('Rg', self.str_rg, 'ohms'), ('Co', self.str_co, 'nF'), ('Cf', self.str_cf, 'pF')):
+            rows.append((name, var.get().strip(), unit))
+        rows += self.results
+
+        comma = self.get_decimal_point() == ','
+        with open(filename, 'w', newline='', encoding='utf-8') as f:
+            w = csv.writer(f, delimiter=';' if comma else ',')
+            w.writerow(('name', 'value', 'unit'))
+            for name, value, unit in rows:
+                if comma and self.can_convert_to_float(value): value = value.replace('.', ',')
+                w.writerow((name, value, unit))
 
     def chk_showinterpolation_click(self):
         self.change_state()
@@ -348,6 +414,7 @@ class mclass:
     def read_valvespecs(self):
         df = pd.read_csv('valves_specs.csv', comment='#', sep=',',  engine='python', skipinitialspace=True)
         #if DEBUG: print(df)
+        df['valve'] = df['valve'].str.strip()
         self.specs = df
 
     def read_valvedata(self):
@@ -360,8 +427,12 @@ class mclass:
         df = pd.read_csv('valves_data.csv', comment='#', sep='\r\n', names=['entire'], engine='python')
         df[['valve', 'curve', 'values']] = df['entire'].str.split(',', n=2, expand=True)
         df = df.drop(['entire'], axis=1)
+        df['valve'] = df['valve'].str.strip()
+        df['curve'] = df['curve'].str.strip()
 
         df['values'] = df['values'].apply(np.fromstring, sep=',')
+        # a missing value at the end of a line is reported when the valve is selected
+        df['values'] = df['values'].apply(lambda v: np.append(v, np.nan) if len(v) % 2 else v)
 
         df = (df
           .assign(x=df['values'].str[::2], y=df['values'].str[1::2])
@@ -377,17 +448,47 @@ class mclass:
 
     # ---- valve model: everything is calculated from the points in valves_data.csv ----
 
-    # grid curves of a valve, as Va = f(Ia) functions: {Vg: (function, max Ia)}
+    # returns an error message, or an empty string if valve data in both csv files is usable
+    def check_valve(self, valve):
+        if len(self.specs.loc[self.specs['valve'] == valve]) == 0:
+            return '%s is not in valves_specs.csv' % valve
+        try:
+            if len(self.get_curves(valve)) < 2: return '%s needs at least 2 grid curves in valves_data.csv' % valve
+        except ValueError as e:
+            return '%s in valves_data.csv: %s' % (valve, e)
+        return ''
+
+    # grid curves of a valve, as Va = f(Ia) functions: {Vg: (function, min Ia, max Ia)}
     def get_curves(self, valve):
         if valve not in self.curves:
             curves = {}
-            da = self.df.loc[(self.df['valve'] == valve) & (self.df['curve'] != ' Pmax')]
+            da = self.df.loc[(self.df['valve'] == valve) & (self.df['curve'] != 'Pmax')]
+            top = da['y'].max() * 1.1
             for name, g in da.groupby('curve'):
                 x = g['x'].to_numpy(dtype=float)
                 y = g['y'].to_numpy(dtype=float)
-                curves[float(name)] = (PchipInterpolator(y, x, extrapolate=False), y.max())
+                # if Ia is the same in consecutive points (e.g. 0 mA), keep the last one
+                keep = np.append(np.diff(y) != 0, True)
+                x = x[keep]
+                y = y[keep]
+                if not (np.isfinite(x).all() and np.isfinite(y).all()): raise ValueError('curve %s has an incomplete point' % name)
+                if len(x) < 2: raise ValueError('curve %s needs at least 2 points' % name)
+                if (np.diff(x) <= 0).any() or (np.diff(y) <= 0).any(): raise ValueError('curve %s must go up in V and mA' % name)
+                ia_min = y[0]
+                ia_max = y[-1]
+                # Curves end at different Ia. Each one is extended above its last point with the
+                # triode law (Va is linear with Ia^(2/3)), so that neighbour curves are not
+                # disturbed where it ends. The extension is never used as valid data by itself
+                k = (x[-1] - x[-2]) / (y[-1]**(2/3) - y[-2]**(2/3))
+                u = np.linspace(ia_max**(2/3), top**(2/3), 9)[1:]
+                f = PchipInterpolator(np.append(y, u**1.5), np.append(x, x[-1] + k*(u - ia_max**(2/3))), extrapolate=False)
+                curves[float(name)] = (f, ia_min, ia_max)
             self.curves[valve] = dict(sorted(curves.items()))
         return self.curves[valve]
+
+    # highest Ia in the curves of a valve
+    def get_ia_max(self, valve):
+        return max(ia_max for f, ia_min, ia_max in self.get_curves(valve).values())
 
     # Va for a given Vg and Ia. At constant Ia, Va is almost linear with Vg in a triode,
     # so this is the best direction to interpolate between curves.
@@ -395,12 +496,14 @@ class mclass:
     def table_va(self, vg, ia):
         vgs = []
         vas = []
-        for name, (f, ia_max) in self.get_curves(self.str_valve.get()).items():
-            if 0 <= ia <= ia_max:
-                vgs.append(name)
-                vas.append(float(f(ia)))
-        if len(vgs) < 2 or not (vgs[0] - 1e-9 <= vg <= vgs[-1] + 1e-9): return math.nan
-        return float(PchipInterpolator(vgs, vas)(min(max(vg, vgs[0]), vgs[-1])))
+        valid = []
+        for name, (f, ia_min, ia_max) in self.get_curves(self.str_valve.get()).items():
+            if ia < ia_min: continue
+            vgs.append(name)
+            vas.append(float(f(ia)))
+            if ia <= ia_max: valid.append(name)
+        if len(valid) < 2 or not (valid[0] - 1e-9 <= vg <= valid[-1] + 1e-9): return math.nan
+        return float(PchipInterpolator(vgs, vas)(min(max(vg, valid[0]), valid[-1])))
 
     # Ia where the valve meets a load line. vg and va are functions of Ia.
     # If there is more than one, returns the closest to near. None if there isn't any
@@ -477,6 +580,7 @@ class mclass:
     def show_error(self, message):
         self.clear_chart()
         self.str_Vq.set('')
+        self.str_Vag.set('')
         self.str_Iq.set('')
         self.str_Vgk.set('')
         self.str_cutoff.set('')
@@ -490,9 +594,11 @@ class mclass:
         self.swingr = NONE
         self.swing_msg = ''
         self.sechd = NONE
+        self.results = []
 
         # check values are valid
-        error = self.check_parameters()
+        error = self.check_valve(self.str_valve.get())
+        if error == '': error = self.check_parameters()
         if error != '':
             self.show_error(error)
             return
@@ -522,7 +628,7 @@ class mclass:
         Ra = float(self.str_Ra.get())
         Rk = float(self.str_Rk.get())
         Rl = float(self.str_rl.get())
-        ia_max = max(m for f, m in self.get_curves(valve).values())
+        ia_max = self.get_ia_max(valve)
         iq = self.solve_ia(lambda ia: -ia*Rk/1000, lambda ia: Vs - ia*(Ra+Rk)/1000, min(ia_max, Vs*1000/(Ra+Rk)))
         if iq is None or iq <= 0:
             self.show_error('no operating point within the range of the valve curves')
@@ -531,6 +637,7 @@ class mclass:
         self.vq = Vs - iq*(Ra+Rk)/1000
         self.vgk = 0.0 - iq*Rk/1000
         self.str_Vq.set(format(self.vq, ".2f"))
+        self.str_Vag.set(format(self.vq - self.vgk, ".2f"))
         self.str_Iq.set(format(self.iq, ".2f"))
         self.str_Vgk.set(format(self.vgk, ".2f"))
         self.calculate_mu_ra()
@@ -547,8 +654,8 @@ class mclass:
         # plot grid lines using existent points and interpolation
         self.ax.set_ylim(0, ymax)
         self.ax.set_xlim(0, xmax)
-        for name, (f, curve_max) in self.get_curves(valve).items():
-            ynew = np.linspace(0, curve_max, 1000)
+        for name, (f, curve_min, curve_max) in self.get_curves(valve).items():
+            ynew = np.linspace(curve_min, curve_max, 1000)
             xnew = f(ynew)
             self.ax.plot(xnew, ynew, '-', color='black', linewidth=1)
 
@@ -560,17 +667,18 @@ class mclass:
 
         # plot Pmax using points
         df = self.df
-        da=df.loc[(df['curve'] == ' Pmax') & (df['valve']  == valve), ['valve','curve','x','y'] ]
+        da=df.loc[(df['curve'] == 'Pmax') & (df['valve']  == valve), ['valve','curve','x','y'] ].dropna()
         x_positive = da['x']
         y_positive = da['y']
-        # try interpolation
-        xnew = np.linspace(x_positive.min(), x_positive.max(), 300)
-        spl = make_interp_spline(x_positive, y_positive, k=2)  # type: BSpline
-        ynew = spl(xnew)
-        # add Pmax legend
-        valve = self.str_valve.get()
         pmax=self.specs.loc[self.specs['valve']  == valve ]['Pmax'].iloc[0]
-        self.ax.plot(xnew, ynew, 'r--', linewidth=1, label=da['curve'].iloc[0].strip() + ' = %sW' % str(pmax) )
+        # Pmax points are optional
+        if len(da) >= 3:
+            # try interpolation
+            xnew = np.linspace(x_positive.min(), x_positive.max(), 300)
+            spl = make_interp_spline(x_positive, y_positive, k=2)  # type: BSpline
+            ynew = spl(xnew)
+            # add Pmax legend
+            self.ax.plot(xnew, ynew, 'r--', linewidth=1, label='Pmax = %sW' % str(pmax) )
 
         # plot DC loadline
         self.ax.plot([Vs, 0], [0, Vs*1000/(Ra+Rk)], '-', color='blue', linewidth=2, label='DC load line')
@@ -589,6 +697,16 @@ class mclass:
         self.ax.legend(loc='upper left')
         self.canvas.draw()
 
+        # results to export
+        self.results = [
+            ('Vak (Vq)', '%.2f' % self.vq, 'V'),
+            ('Va to ground', '%.2f' % (self.vq - self.vgk), 'V'),
+            ('Iq', '%.2f' % self.iq, 'mA'),
+            ('Vgk', '%.2f' % self.vgk, 'V'),
+            ('mu at Q' + self.mu_ra_note, '%.1f' % self.mu, ''),
+            ('ra at Q' + self.mu_ra_note, '%d' % self.ra, 'ohms'),
+        ]
+
         # calculate_gain_impedance
         self.calculate_gain_impedance()
 
@@ -597,8 +715,14 @@ class mclass:
         if self.sechd != NONE:
             sechd = '<0.1' if self.sechd < 0.1 else '~%.1f' % self.sechd
             self.str_calculations.set(self.str_calculations.get() + ', 2HD: %s %% (table estimate)' % sechd)
+            for name, end in (('Swing, positive peak', self.swingl), ('Swing, negative peak', self.swingr)):
+                self.results.append((name + ', Vgk', '%.2f' % end[0], 'V'))
+                self.results.append((name + ', Ia', '%.2f' % end[1], 'mA'))
+                self.results.append((name + ', Vak', '%.2f' % end[2], 'V'))
+            self.results.append(('2HD (table estimate)', '%.1f' % self.sechd, '%'))
         elif self.swing_msg != '':
             self.str_calculations.set(self.str_calculations.get() + ', ' + self.swing_msg)
+            self.results.append(('Swing', self.swing_msg.replace('Swing: ', ''), ''))
 
     # AC load seen between anode and cathode, ohms. Rk is included if it is not bypassed
     def ac_load(self):
@@ -617,7 +741,7 @@ class mclass:
         rac = self.ac_load()
         # without Ck, cathode voltage follows the signal and reduces Vgk
         Rk = 0 if self.has_ck() else float(self.str_Rk.get())
-        ia_max = min(max(m for f, m in self.get_curves(self.str_valve.get()).values()), self.iq + self.vq*1000/rac)
+        ia_max = min(self.get_ia_max(self.str_valve.get()), self.iq + self.vq*1000/rac)
         ends = []
         for vin in (float(inputVpp)/2000, -float(inputVpp)/2000):
             vg = lambda ia: self.vgk + vin - (ia - self.iq)*Rk/1000
@@ -689,7 +813,8 @@ class mclass:
             g=(mu*(1/((1/Ra)+(1/Rl))))/((1/((1/Ra)+(1/Rl)))+ra+(Rk*(mu+1)))
             gdb=(math.log10(g))*20
             aoi =(Ra*(ra+(Rk*(mu+1))))/(Ra+ra+(Rk*(mu+1)))
-            coi = 0 if Rk == 0 else 1/((1/((Ra+ra)/(mu+1)))+(1/Rk))
+            # anode load is Ra in parallel with Rl
+            coi = 0 if Rk == 0 else 1/((1/((1/((1/Ra)+(1/Rl))+ra)/(mu+1)))+(1/Rk))
             self.str_calculations.set('A: %.1f %.1f dB, P: %.2f W, anode output impedance: %d ohms, cathode output impedance: %d ohms' % (g, gdb, self.vq * self.iq / 1000, aoi, coi))
             Cga = self.specs.loc[self.specs['valve']  == valve ]['Cga'].iloc[0]
             CgAEA = self.specs.loc[self.specs['valve']  == valve ]['CgAEA'].iloc[0]
@@ -698,6 +823,15 @@ class mclass:
                 Cf = float(self.str_cf.get())
             miller_capacitance = (Cf+Cga)*(g+1)
             total_input_capacitance = CgAEA + miller_capacitance
+            self.results += [
+                ('A', '%.1f' % g, ''),
+                ('A', '%.1f' % gdb, 'dB'),
+                ('P', '%.2f' % (self.vq * self.iq / 1000), 'W'),
+                ('Anode output impedance', '%d' % aoi, 'ohms'),
+                ('Cathode output impedance', '%d' % coi, 'ohms'),
+                ('Total input capacitance', '%.1f' % total_input_capacitance, 'pF'),
+                ('Miller capacitance', '%.1f' % miller_capacitance, 'pF'),
+            ]
             self.str_calculations.set(self.str_calculations.get() + ', Total_Input_Capacitance: %d pf (Miller: %d pf)' % (total_input_capacitance, miller_capacitance))
             self.calculate_cutoff(aoi, total_input_capacitance, mu, ra)
         else:
@@ -712,6 +846,14 @@ class mclass:
                 Cf = float(self.str_cf.get())
             miller_capacitance = (Cf+Cga)*(gcc+1)
             total_input_capacitance = CgAEA + miller_capacitance
+            self.results += [
+                ('A', '%.1f' % gcc, ''),
+                ('A', '%.1f' % gdb, 'dB'),
+                ('P', '%.2f' % (self.vq * self.iq / 1000), 'W'),
+                ('Anode output impedance', '%d' % aoi, 'ohms'),
+                ('Total input capacitance', '%.1f' % total_input_capacitance, 'pF'),
+                ('Miller capacitance', '%.1f' % miller_capacitance, 'pF'),
+            ]
             self.str_calculations.set(self.str_calculations.get() + ', Total_Input_Capacitance: %d pf (Miller: %d pf)' % (total_input_capacitance, miller_capacitance))
             self.calculate_cutoff(aoi, total_input_capacitance, mu, ra)
 
@@ -721,7 +863,7 @@ class mclass:
         g=(mu*(1/((1/Ra)+(1/Rl))))/((1/((1/Ra)+(1/Rl)))+ra+(Rk*(mu+1)))
         gdb=(LOG10(g))*20
         anode output impedance =(Ra*(ra+(Rk*(mu+1))))/(Ra+ra+(Rk*(mu+1)))
-        cathode output impedance = 1/((1/((Ra+ra)/(mu+1)))+(1/Rk))
+        cathode output impedance = 1/((1/((1/((1/Ra)+(1/Rl))+ra)/(mu+1)))+(1/Rk))
         total input capacitance = Cgaea +((Cf+Cga)*(g+1))
         #####################################
         #con cap
@@ -743,21 +885,27 @@ class mclass:
         # low frequencies: Co with anode output impedance + Rl (-3dB)
         if self.etr_co.get().strip() != '':
             Co = float(self.etr_co.get()) / 1e9
-            res.append('low (Co): %s -3 dB' % self.format_freq(1/(2*math.pi*(zo+Rl)*Co)))
+            f = 1/(2*math.pi*(zo+Rl)*Co)
+            res.append('low (Co): %s -3 dB' % self.format_freq(f))
+            self.results.append(('Low cutoff (Co), -3 dB', '%.1f' % f, 'Hz'))
 
         # high frequencies: Rg with total input capacitance (-3dB). Source impedance is not included
         if self.etr_rg.get().strip() != '' and float(self.etr_rg.get()) > 0:
             Rg = float(self.etr_rg.get())
-            res.append('high (Rg): %s -3 dB' % self.format_freq(1/(2*math.pi*Rg*cin/1e12)))
+            f = 1/(2*math.pi*Rg*cin/1e12)
+            res.append('high (Rg): %s -3 dB' % self.format_freq(f))
+            self.results.append(('High cutoff (Rg), -3 dB', '%.0f' % f, 'Hz'))
 
         # Ck: frequency where gain, in dB, is halfway between the bypassed and unbypassed values
         if self.has_ck() and Rk > 0:
             Ck = float(self.etr_ck.get()) / 1e6
             step = 1 + Rk*(mu+1)/(1/((1/Ra)+(1/Rl)) + ra)
-            res.append('Ck half boost: %s -%.1f dB' % (self.format_freq(math.sqrt(step)/(2*math.pi*Rk*Ck)), 10*math.log10(step)))
+            f = math.sqrt(step)/(2*math.pi*Rk*Ck)
+            drop = 10*math.log10(step)
+            res.append('Ck half boost: %s -%.1f dB' % (self.format_freq(f), drop))
+            self.results.append(('Ck half boost, -%.1f dB' % drop, '%.1f' % f, 'Hz'))
 
-        # anode to ground is what a multimeter reads, Vq is anode to cathode
-        text = 'Q: anode to ground: %.1f V, mu: %.1f, ra: %d ohms%s' % (self.vq - self.vgk, mu, ra, self.mu_ra_note)
+        text = 'Q: mu: %.1f, ra: %d ohms%s' % (mu, ra, self.mu_ra_note)
         if res: text += ' | Cutoff: ' + ', '.join(res)
         self.str_cutoff.set(text)
 
@@ -811,3 +959,18 @@ window.mainloop()
 # 2026-12-17 - others
 #  - QUIT closes the window instead of creating a second one.
 #  - README: added pandas, numpy and pillow to the requirements.
+#  - Cursor position moved next to the checkboxes: it was hidden by the Windows taskbar.
+#  - Vq is labeled as Vak, and anode to ground voltage has its own row.
+#
+# 2026-12-17 - full review
+#  - Grid curves are extended above their last point (Va linear with Ia^(2/3)) to
+#    interpolate their neighbours. Va used to jump up to 1.7 V where a curve ended,
+#    which affected mu, ra and 2HD near that point.
+#  - Cathode output impedance: the anode load is Ra in parallel with Rl (it was only Ra).
+#  - valves_data.csv: spaces around names do not matter, curves can start above 0 mA or
+#    with several 0 mA points, and Pmax is optional.
+#  - A message is shown if the data of a valve is missing or wrong, instead of crashing.
+#  - README: full usage guide.
+#
+# 2026-12-17 - export
+#  - EXPORT saves the plot (.png) and the parameters and results (.csv).
