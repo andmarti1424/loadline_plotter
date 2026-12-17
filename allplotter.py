@@ -9,9 +9,9 @@ import pandas as pd
 import numpy as np
 import math
 from matplotlib import pyplot as plt
-from matplotlib.ticker import AutoMinorLocator
-from scipy.interpolate import make_interp_spline, BSpline #interpolation
-from scipy.interpolate import griddata as gd
+from matplotlib.ticker import AutoMinorLocator, MaxNLocator
+from scipy.interpolate import make_interp_spline, BSpline, PchipInterpolator #interpolation
+from scipy.optimize import brentq
 from tkinter import *
 from tkinter import ttk
 from PIL import Image, ImageTk
@@ -142,7 +142,7 @@ class mclass:
         self.lbl_rl.grid(row=11, column=0, rowspan=1, sticky=W, padx=50, pady=5)
         self.str_rl = StringVar()
         self.str_rl.set(DEFAULT_RL)
-        self.etr_rl = Entry(window, textvariable=self.str_rl, font=('Courier New', 12), width=15)
+        self.etr_rl = Entry(window, textvariable=self.str_rl, font=('Courier New', 12), width=15, background='misty rose')
         self.etr_rl.grid(row=11, column=1, rowspan=1, sticky=W, padx=2, pady=5)
 
         # input signal
@@ -219,9 +219,14 @@ class mclass:
         self.lbl_calculations = Label(fm, textvariable=self.str_calculations, font=('Courier New', 12),  fg='green', background=self.window['bg'])
         self.lbl_calculations.grid(row = 4, column = 0, columnspan=62, sticky='W')
 
+        # cutoff frequencies label
+        self.str_cutoff = StringVar()
+        self.lbl_cutoff = Label(fm, textvariable=self.str_cutoff, font=('Courier New', 12),  fg='green', background=self.window['bg'])
+        self.lbl_cutoff.grid(row = 5, column = 0, columnspan=62, sticky='W')
+
         # cursor position
         self.txt_coordinates = Text(fm, bd=0, bg=window['bg'], fg='red', height=1, wrap="none", state="normal", font=('Courier New', 12), background=self.window['bg'])
-        self.txt_coordinates.grid(row = 5, column = 0, columnspan=10, sticky='W')
+        self.txt_coordinates.grid(row = 6, column = 0, columnspan=10, sticky='W')
         self.txt_coordinates.config(highlightthickness = 0, borderwidth=0)
         self.txt_coordinates.config(state=DISABLED)
 
@@ -267,6 +272,7 @@ class mclass:
         self.sechd = NONE
         self.swingl = NONE
         self.swingr = NONE
+        self.swing_msg = ''
 
         # Read XMAX and YMAX from specs
         #self.updateMaxXY()
@@ -301,9 +307,7 @@ class mclass:
         DEFAULT_YMAX = d['DefaultYmax'].iloc[0]
         self.ax.set_ylim(0, d['DefaultYmax'].iloc[0])
         self.ax.set_xlim(0, d['DefaultXmax'].iloc[0])
-        if len(self.etr_Ymax.get()) != 0 and self.can_convert_to_float(self.etr_Ymax.get()) == False: return
-        if len(self.etr_Xmax.get()) != 0 and self.can_convert_to_float(self.etr_Xmax.get()) == False: return
-        self.ax.set_yticks(range(0, int(self.etr_Ymax.get())+1, 5))
+        self.ax.yaxis.set_major_locator(MaxNLocator(nbins=6, steps=[1, 2, 5, 10]))
         self.ax.xaxis.set_minor_locator(AutoMinorLocator(5))
         self.ax.yaxis.set_minor_locator(AutoMinorLocator(5))
         self.ax.grid(which="both", axis='both', color='slategray', linestyle='--', linewidth=0.7)
@@ -313,7 +317,7 @@ class mclass:
 
     def clear_chart(self):
         self.ax.clear() # clear previous plot !!!!
-        self.ax.set_yticks(range(0, int(self.etr_Ymax.get())+1, 5))
+        self.ax.yaxis.set_major_locator(MaxNLocator(nbins=6, steps=[1, 2, 5, 10]))
         self.ax.xaxis.set_minor_locator(AutoMinorLocator(5))
         self.ax.yaxis.set_minor_locator(AutoMinorLocator(5))
         self.ax.grid(which="both", axis='both', color='slategray', linestyle='--', linewidth=0.7)
@@ -339,7 +343,7 @@ class mclass:
         self.change_state()
 
     def quit(self):
-        Tk().quit()
+        self.window.destroy()
 
     def read_valvespecs(self):
         df = pd.read_csv('valves_specs.csv', comment='#', sep=',',  engine='python', skipinitialspace=True)
@@ -367,11 +371,71 @@ class mclass:
         df["x"] = pd.to_numeric(df["x"])
         df["y"] = pd.to_numeric(df["y"])
 
-        df = df.set_index(['valve', 'curve' ])
-        res = df.groupby(['valve', 'curve']).apply(lambda x: pd.Series(np.polyfit(x.x, x.y, 2), index=['a', 'b', 'c']))
-        df = df.reset_index()
-        self.df = pd.merge(df, res, how="inner", on=['valve', 'curve'])
+        self.df = df.reset_index(drop=True)
+        self.curves = {}
         #if DEBUG: print(df)
+
+    # ---- valve model: everything is calculated from the points in valves_data.csv ----
+
+    # grid curves of a valve, as Va = f(Ia) functions: {Vg: (function, max Ia)}
+    def get_curves(self, valve):
+        if valve not in self.curves:
+            curves = {}
+            da = self.df.loc[(self.df['valve'] == valve) & (self.df['curve'] != ' Pmax')]
+            for name, g in da.groupby('curve'):
+                x = g['x'].to_numpy(dtype=float)
+                y = g['y'].to_numpy(dtype=float)
+                curves[float(name)] = (PchipInterpolator(y, x, extrapolate=False), y.max())
+            self.curves[valve] = dict(sorted(curves.items()))
+        return self.curves[valve]
+
+    # Va for a given Vg and Ia. At constant Ia, Va is almost linear with Vg in a triode,
+    # so this is the best direction to interpolate between curves.
+    # Returns NaN out of the range of the curves
+    def table_va(self, vg, ia):
+        vgs = []
+        vas = []
+        for name, (f, ia_max) in self.get_curves(self.str_valve.get()).items():
+            if 0 <= ia <= ia_max:
+                vgs.append(name)
+                vas.append(float(f(ia)))
+        if len(vgs) < 2 or not (vgs[0] - 1e-9 <= vg <= vgs[-1] + 1e-9): return math.nan
+        return float(PchipInterpolator(vgs, vas)(min(max(vg, vgs[0]), vgs[-1])))
+
+    # Ia where the valve meets a load line. vg and va are functions of Ia.
+    # If there is more than one, returns the closest to near. None if there isn't any
+    def solve_ia(self, vg, va, ia_max, near=0):
+        diff = lambda ia: self.table_va(vg(ia), ia) - va(ia)
+        ias = np.linspace(0, ia_max, 300)
+        d = [diff(ia) for ia in ias]
+        res = []
+        for k in range(len(ias) - 1):
+            if math.isfinite(d[k]) and math.isfinite(d[k+1]) and d[k] < 0 <= d[k+1]:
+                res.append(brentq(diff, ias[k], ias[k+1]))
+        return min(res, key=lambda ia: abs(ia - near)) if res else None
+
+    # mu and ra at the operating point. Datasheet values if curves are not enough
+    def calculate_mu_ra(self):
+        slope = lambda f, a, b: (f(b) - f(a)) / (b - a)
+        mu = ra = math.nan
+        va = lambda vg: self.table_va(vg, self.iq)
+        for a, b in ((-0.1, 0.1), (-0.1, 0), (0, 0.1)):
+            if not math.isfinite(mu): mu = -slope(va, self.vgk + a, self.vgk + b)
+        va = lambda ia: self.table_va(self.vgk, ia)
+        for a, b in ((0.95, 1.05), (0.95, 1), (1, 1.05)):
+            if not math.isfinite(ra): ra = slope(va, self.iq * a, self.iq * b) * 1000
+        self.mu_ra_note = ''
+        if not (math.isfinite(mu) and math.isfinite(ra) and mu > 0 and ra > 0):
+            d = self.specs.loc[self.specs['valve'] == self.str_valve.get()]
+            mu = float(d['mu'].iloc[0])
+            ra = float(d['ra'].iloc[0])
+            self.mu_ra_note = ' (datasheet)'
+        self.mu = mu
+        self.ra = ra
+
+    # Ck is considered an ideal bypass capacitor
+    def has_ck(self):
+        return self.etr_ck.get().strip() != '' and float(self.etr_ck.get()) > 0
 
     def motion_hover(self, event):
         if event.inaxes is not None:
@@ -382,103 +446,99 @@ class mclass:
             self.txt_coordinates.insert(END, "(%s V, %s mA)" % (x, y))
             self.txt_coordinates.config(state=DISABLED)
 
+    # returns an error message, or an empty string if every parameter is valid
+    def check_parameters(self):
+        # name, entry, mandatory, zero allowed
+        checks = [
+            ('Vsupply', self.etr_supply, True, False),
+            ('Ra', self.etr_Ra, True, False),
+            ('Rk', self.etr_Rk, True, True),
+            ('Xmax', self.etr_Xmax, True, False),
+            ('Ymax', self.etr_Ymax, True, False),
+            ('Rl', self.etr_rl, True, False),
+            ('Ck', self.etr_ck, False, True),
+            ('input signal', self.etr_inputsignal, False, False),
+            ('Cf', self.etr_cf, False, True),
+            ('Rg', self.etr_rg, False, True),
+            ('Co', self.etr_co, False, False),
+        ]
+        for name, entry, mandatory, zero_allowed in checks:
+            value = entry.get().strip()
+            if value == '':
+                if mandatory: return '%s is mandatory' % name
+                continue
+            if self.can_convert_to_float(value) == False or not math.isfinite(float(value)):
+                return '%s must be a number' % name
+            if float(value) < 0 or (float(value) == 0 and not zero_allowed):
+                return '%s must be %s 0' % (name, 'at least' if zero_allowed else 'greater than')
+        return ''
+
+    # show an error and remove results that no longer match the parameters
+    def show_error(self, message):
+        self.clear_chart()
+        self.str_Vq.set('')
+        self.str_Iq.set('')
+        self.str_Vgk.set('')
+        self.str_cutoff.set('')
+        self.lbl_calculations.config(fg='red')
+        self.str_calculations.set('Error: ' + message)
+
     # function to plot loadline or refresh plot
     def change_state(self):
-        # check values are valid
-        if len(self.etr_Ra.get()) == 0: return
-        if len(self.etr_supply.get()) == 0: return
-        if len(self.etr_Rk.get()) == 0: return
-        if len(self.etr_Xmax.get()) == 0: return
-        if len(self.etr_Ymax.get()) == 0: return
+        # forget results from previous plot
+        self.swingl = NONE
+        self.swingr = NONE
+        self.swing_msg = ''
+        self.sechd = NONE
 
-        if len(self.etr_Xmax.get()) != 0 and self.can_convert_to_float(self.etr_Xmax.get()) == False: return
-        if len(self.etr_Ra.get()) != 0 and self.can_convert_to_float(self.etr_Ra.get()) == False: return
-        if len(self.etr_supply.get()) != 0 and self.can_convert_to_float(self.etr_supply.get()) == False: return
-        if len(self.etr_Rk.get()) != 0 and self.can_convert_to_float(self.etr_Rk.get()) == False: return
-        if len(self.etr_Ymax.get()) != 0 and self.can_convert_to_float(self.etr_Ymax.get()) == False: return
-        if len(self.etr_rl.get()) != 0 and self.can_convert_to_float(self.etr_rl.get()) == False: return
-        if len(self.etr_ck.get()) != 0 and self.can_convert_to_float(self.etr_ck.get()) == False: return
-        if len(self.etr_inputsignal.get()) != 0 and self.can_convert_to_float(self.etr_inputsignal.get()) == False: return
+        # check values are valid
+        error = self.check_parameters()
+        if error != '':
+            self.show_error(error)
+            return
+        self.lbl_calculations.config(fg='green')
 
         self.clear_chart()
 
-        ymax = int(float(self.str_Ymax.get()))
-        xmax = int(float(self.str_Xmax.get()))
+        ymax = float(self.str_Ymax.get())
+        xmax = float(self.str_Xmax.get())
         self.fig.canvas.draw()
         self.fig.canvas.flush_events()
 
         # select valve
-        df = self.df
         valve = self.str_valve.get()
-        de=df.loc[df['valve']  == valve ]
 
         # setup plot
         self.ax.set_title(valve, fontsize=24, pad=30, weight='bold')
-        self.ax.set_yticks(range(0, int(self.etr_Ymax.get())+1, 5))
+        self.ax.yaxis.set_major_locator(MaxNLocator(nbins=6, steps=[1, 2, 5, 10]))
         self.ax.xaxis.set_minor_locator(AutoMinorLocator(5))
         self.ax.yaxis.set_minor_locator(AutoMinorLocator(5))
         self.ax.grid(which="both", axis='both', color='slategray', linestyle='--', linewidth=0.7)
         #self.ax.set_ylabel('Ia, mA', fontsize=16, loc='center')
         #self.ax.set_xlabel('Va, V', fontsize=16, loc='center')
 
-        """
-        #por regresion lineal
-        num_pts = 100
-        da=de[['valve','curve','a','b','c']]
-        res = da.drop_duplicates()
-        for i in res.index:
-            lower_limit = 0    #depende de curva
-            x = np.linspace(lower_limit, xmax, num_pts)
-            poly_coefs = res['a'][i], res['b'][i], res['c'][i]
-            y = np.polyval(np.asarray(poly_coefs), x)
-            #plt.plot(x, y, '-0')
-            ind = np.argmin(y)
-            x_min = x[ind]
-            ax.set_ylim(0, ymax)
-            ax.set_xlim(0, xmax)
-            y_positive = y
-            x_positive = x
-            if res['curve'][i].strip() != 'Pmax':
-                y_positive = y[x >= x_min]
-                x_positive = x[x >= x_min]
-            ax.plot(x_positive, y_positive, linewidth=2, label=res['curve'][i].strip())
-        """
+        # operating point: the DC load line includes Ra and Rk, because X axis is anode to cathode voltage
+        Vs = float(self.str_supply.get())
+        Ra = float(self.str_Ra.get())
+        Rk = float(self.str_Rk.get())
+        Rl = float(self.str_rl.get())
+        ia_max = max(m for f, m in self.get_curves(valve).values())
+        iq = self.solve_ia(lambda ia: -ia*Rk/1000, lambda ia: Vs - ia*(Ra+Rk)/1000, min(ia_max, Vs*1000/(Ra+Rk)))
+        if iq is None or iq <= 0:
+            self.show_error('no operating point within the range of the valve curves')
+            return
+        self.iq = iq
+        self.vq = Vs - iq*(Ra+Rk)/1000
+        self.vgk = 0.0 - iq*Rk/1000
+        self.str_Vq.set(format(self.vq, ".2f"))
+        self.str_Iq.set(format(self.iq, ".2f"))
+        self.str_Vgk.set(format(self.vgk, ".2f"))
+        self.calculate_mu_ra()
 
         # plot cathode line
-        df = self.df
-        valve = self.str_valve.get()
-        de = df.loc[df['valve']  == valve ]
-        de = de.drop(de[de['curve'] == ' Pmax'].index)
-        data = de[['curve','a','b','c'] ].drop_duplicates()
-        data[['curve', 'a', 'b', 'c']] = data[['curve', 'a', 'b', 'c']].apply(pd.to_numeric)
-        data['y'] = - data['curve'] / float(self.str_Rk.get()) * 1000
-        data['x'] = (-data['b']+(data['b']**2-4*data['a']*(data['c']-data['y']))**0.5)/(2*data['a'])
-        x_positive = data['x']
-        y_positive = data['y']
-
-        # extrapolation
-        interval = int(float(self.etr_supply.get()) / 0.01)
-        xnew = np.linspace(x_positive.min(), x_positive.max(), interval)
-        spl = make_interp_spline(x_positive, y_positive, k=1)  # type: BSpline
-        ynew = spl(xnew)
-
         if self.chk_cathodeloadline_var.get() == 1:
-            self.ax.plot(xnew, ynew, '-', color='green', linewidth=1)
-            #self.ax.plot(data['x'], data['y'], '-', color='green', linewidth=1)
-
-        # quiscient
-        b = float(self.str_supply.get()) * 1000 / float(self.str_Ra.get())
-        a = -b / float(self.str_supply.get())
-        yloadline = xnew * a + b
-        idx = np.argwhere(np.diff(np.sign(ynew - yloadline))).flatten()
-        self.vq = xnew[idx].astype("float")[0]
-        self.str_Vq.set(format(self.vq, ".2f"))
-        self.iq = yloadline[idx].astype("float")[0]
-        self.str_Iq.set(format(self.iq, ".2f"))
-
-        # Vgk
-        self.vgk = - self.iq / 1000 * float(self.str_Rk.get())
-        self.str_Vgk.set(format(self.vgk, ".2f"))
+            ias = np.linspace(0, ia_max, 300)
+            self.ax.plot([self.table_va(-ia*Rk/1000, ia) for ia in ias], ias, '-', color='green', linewidth=1)
 
         # get input signal swing values
         if self.chk_input_signal_swing_var.get() == 1:
@@ -487,30 +547,19 @@ class mclass:
         # plot grid lines using existent points and interpolation
         self.ax.set_ylim(0, ymax)
         self.ax.set_xlim(0, xmax)
-        valve = self.str_valve.get()
-        da = df.loc[df['valve']  == valve ]
-        da=da.loc[(da['curve'] != ' Pmax') & (da['x'] <= xmax) & (da['y'] <= ymax), ['valve','curve','x','y'] ]
-        for name, g in da.groupby('curve'):
-            x_positive = g['x']
-            y_positive = g['y']
-
-            # try interpolation
-            try:
-                interval = int(float(self.etr_supply.get()) / 0.01)
-                xnew = np.linspace(x_positive.min(), x_positive.max(), interval)
-                spl = make_interp_spline(x_positive, y_positive, k=2)  # type: BSpline
-                ynew = spl(xnew)
-            except:
-                # data points not enought ?
-                xnew = x_positive
-                ynew = y_positive
+        for name, (f, curve_max) in self.get_curves(valve).items():
+            ynew = np.linspace(0, curve_max, 1000)
+            xnew = f(ynew)
             self.ax.plot(xnew, ynew, '-', color='black', linewidth=1)
 
-            # annotate grid curves
-            if name == ' 0': name = "Vg = 0"
-            self.ax.annotate(name + 'V', xy=(x_positive.max(), y_positive.max()), rotation=0, fontweight='bold')
+            # annotate grid curves where they leave the visible area
+            visible = np.flatnonzero((xnew <= xmax) & (ynew <= ymax))
+            if len(visible) == 0: continue
+            label = 'Vg = 0V' if name == 0 else '%gV' % name
+            self.ax.annotate(label, xy=(xnew[visible[-1]], ynew[visible[-1]]), rotation=0, fontweight='bold')
 
         # plot Pmax using points
+        df = self.df
         da=df.loc[(df['curve'] == ' Pmax') & (df['valve']  == valve), ['valve','curve','x','y'] ]
         x_positive = da['x']
         y_positive = da['y']
@@ -523,19 +572,16 @@ class mclass:
         pmax=self.specs.loc[self.specs['valve']  == valve ]['Pmax'].iloc[0]
         self.ax.plot(xnew, ynew, 'r--', linewidth=1, label=da['curve'].iloc[0].strip() + ' = %sW' % str(pmax) )
 
-        # plot loadline
-        x_values = [float(self.str_supply.get()), 0]
-        y_values = [0, float(self.str_supply.get()) * 1000 / float(self.str_Ra.get())]
-        self.ax.plot(x_values, y_values, '-', color='blue', linewidth=2)
+        # plot DC loadline
+        self.ax.plot([Vs, 0], [0, Vs*1000/(Ra+Rk)], '-', color='blue', linewidth=2, label='DC load line')
 
-        # plot input signal suing
-        if self.swingl != NONE and self.chk_input_signal_swing_var.get() == 1:
-            self.input_swing()
-            Vs = float(self.str_supply.get())
-            Ra = float(self.str_Ra.get())
-            b = Vs * 1000 / Ra
-            a = -b / Vs
-            self.ax.plot([ (self.swingl[1] - b)/a, (self.swingr[1] - b)/a ], [ self.swingl[1], self.swingr[1] ], '-', color='orange', linewidth=2.7)
+        # plot AC loadline: goes through the operating point, with Ra in parallel with Rl
+        rac = self.ac_load()
+        self.ax.plot([self.vq + self.iq*rac/1000, 0], [0, self.iq + self.vq*1000/rac], '--', color='deepskyblue', linewidth=1.2, label='AC load line')
+
+        # plot input signal swing
+        if self.swingl != NONE and self.swingr != NONE and self.chk_input_signal_swing_var.get() == 1:
+            self.ax.plot([self.swingl[2], self.swingr[2]], [self.swingl[1], self.swingr[1]], '-', color='orange', linewidth=2.7)
 
         # plot quiscient at the end
         self.ax.plot(self.vq, self.iq, 'ro', markersize=6)
@@ -549,79 +595,53 @@ class mclass:
         # calculate and show 2HD
         self.calculate_2hd()
         if self.sechd != NONE:
-            self.str_calculations.set(self.str_calculations.get() + ', 2HD: %.2f %%' % self.sechd)
+            sechd = '<0.1' if self.sechd < 0.1 else '~%.1f' % self.sechd
+            self.str_calculations.set(self.str_calculations.get() + ', 2HD: %s %% (table estimate)' % sechd)
+        elif self.swing_msg != '':
+            self.str_calculations.set(self.str_calculations.get() + ', ' + self.swing_msg)
 
+    # AC load seen between anode and cathode, ohms. Rk is included if it is not bypassed
+    def ac_load(self):
+        Ra = float(self.str_Ra.get())
+        Rl = float(self.str_rl.get())
+        Rk = 0 if self.has_ck() else float(self.str_Rk.get())
+        return Ra*Rl/(Ra+Rl) + Rk
+
+    # ends of the swing: [Vgk, Ia, Va]
     def input_swing(self):
         self.swingl = NONE
         self.swingr = NONE
+        self.swing_msg = ''
         inputVpp = self.str_inputsignal.get()
-        if len(inputVpp) == 0: return
-        valve = self.str_valve.get()
-        inputVpp = float(inputVpp)
-        Vs = float(self.str_supply.get())
-        Ra = float(self.str_Ra.get())
-        lft_point_y = self.vgk+inputVpp/2000
-        rht_point_y = self.vgk-inputVpp/2000
+        if len(inputVpp.strip()) == 0: return
+        rac = self.ac_load()
+        # without Ck, cathode voltage follows the signal and reduces Vgk
+        Rk = 0 if self.has_ck() else float(self.str_Rk.get())
+        ia_max = min(max(m for f, m in self.get_curves(self.str_valve.get()).values()), self.iq + self.vq*1000/rac)
+        ends = []
+        for vin in (float(inputVpp)/2000, -float(inputVpp)/2000):
+            vg = lambda ia: self.vgk + vin - (ia - self.iq)*Rk/1000
+            va = lambda ia: self.vq - (ia - self.iq)*rac/1000
+            # positive grid: Vgk would still be above 0 at the Ia where the valve meets the load line
+            if vin > 0 and self.vgk + vin > 0:
+                ia0 = self.iq + (self.vgk + vin)*1000/Rk if Rk > 0 else math.inf
+                if ia0 > ia_max or not self.table_va(0, ia0) <= va(ia0):
+                    self.swing_msg = 'Swing: grid goes positive'
+                    return
+            ia = self.solve_ia(vg, va, ia_max, self.iq)
+            if ia is None:
+                if self.table_va(vg(0), 0) >= va(0):
+                    self.swing_msg = 'Swing: valve cuts off'
+                else:
+                    self.swing_msg = 'Swing: out of range of the valve curves'
+                return
+            ends.append([vg(ia), ia, va(ia)])
 
-        if lft_point_y > 0: return
-
-        da = self.df.loc[(self.df['valve'] == valve) & (self.df['curve'] != ' Pmax'), ['valve','curve','x','y'] ]
-        da[['curve', 'x', 'y']] = da[['curve', 'x', 'y']].apply(pd.to_numeric, errors='coerce', axis=1)
-        b = Vs * 1000 / Ra
-        a = -b / Vs
-
-        # left point of swing
-        de = da.loc[(da['curve'] < lft_point_y), ['curve'] ]
-        lft_prev_curve = de['curve'].max()
-        de = da.loc[(da['curve'] > lft_point_y), ['curve'] ]
-        lft_next_curve = de['curve'].min()
-
-        de = da.loc[(da['valve'] == valve) & (da['curve'] == lft_prev_curve), ['x'] ]
-        xmin = de['x'].min()
-
-        de = da.loc[(da['curve'] < rht_point_y), ['curve'] ]
-        rht_prev_curve = de['curve'].max()
-        de = da.loc[(da['curve'] > rht_point_y), ['curve'] ]
-        rht_next_curve = de['curve'].min()
-        de = da.loc[(da['valve'] == valve) & (da['curve'] == rht_next_curve), ['x'] ]
-        xmax = de['x'].max()
-
-        if lft_point_y >= float(self.str_Xmax.get()): return
-        #if DEBUG: print('swing - min: %, max: %' , xmin, xmax)
-
-        interp_A = lft_point_y
-        interp_B = np.arange(xmin, xmax, 0.01) #step=0.1
-        ynew = gd((da['curve'], da['x']), da['y'], (interp_A, interp_B), method='cubic')
-        yloadline = interp_B * a + b
-
-        idx = np.argwhere(np.diff(np.sign(yloadline - ynew))).flatten()
-
-        # left point of swing
         if self.chk_showinterpolation_var.get() == 1:
-        #if DEBUG:
-        #    print('left swing: Vg=%s Ia=%s Va=%s' % (lft_point_y, ynew, interp_B))
-            self.ax.plot(interp_B, ynew, '-', color='green', linewidth=1)
-        self.swingl = [lft_point_y, yloadline[idx][0], (yloadline[idx][0]-b)/a   ]
-        #print(lft_point_y)
-        #print(yloadline[idx][0])
-        #print((yloadline[idx][0]-b)/a)
-
-        interp_A = rht_point_y
-        interp_B = np.arange(xmin, xmax, 0.01) #step=0.1
-        ynew = gd((da['curve'], da['x']), da['y'], (interp_A, interp_B), method='cubic')
-
-        idx = np.argwhere(np.diff(np.sign(ynew - yloadline))).flatten()
-
-        # right point of swing
-        if self.chk_showinterpolation_var.get() == 1:
-        #if DEBUG:
-        #    print('right swing: Vg=%s Ia=%s Va=%s' % (rht_point_y, ynew, interp_B))
-             self.ax.plot(interp_B, ynew, '-', color='green', linewidth=1)
-        self.swingr = [rht_point_y, yloadline[idx][-1], (yloadline[idx][-1]-b)/a  ]
-        #print(rht_point_y)
-        #print(yloadline[idx][-1])
-        #print((yloadline[idx][-1]-b)/a)
-
+            for end in ends:
+                ias = np.linspace(0, ia_max, 300)
+                self.ax.plot([self.table_va(end[0], ia) for ia in ias], ias, '-', color='green', linewidth=1)
+        self.swingl, self.swingr = ends
 
     def can_convert_to_float(self, string):
         try:
@@ -633,9 +653,9 @@ class mclass:
     def calculate_2hd(self):
         self.sechd = NONE
         if len(self.str_Vq.get()) == 0: return
-        if self.swingl != NONE or self.swingr != NONE:
+        if self.swingl != NONE and self.swingr != NONE:
             A = self.swingl[2]
-            B = float(self.str_Vq.get())
+            B = self.vq
             C = self.swingr[2]
             AB = B - A
             BC = C - B
@@ -653,8 +673,8 @@ class mclass:
     # calculate gain, power diss, output impedance, etc.
     def calculate_gain_impedance(self):
         valve = self.str_valve.get()
-        mu = self.specs.loc[self.specs['valve']  == valve ]['mu'].iloc[0]
-        ra = self.specs.loc[self.specs['valve']  == valve ]['ra'].iloc[0]
+        mu = self.mu
+        ra = self.ra
         if len(self.etr_Ra.get()) == 0: return
         Ra = float(self.etr_Ra.get())
         if len(self.etr_rl.get()) == 0: return
@@ -662,23 +682,25 @@ class mclass:
         Rl = float(self.etr_rl.get())
 
         #sin cap
-        if len(self.etr_ck.get()) == 0 or self.can_convert_to_float(self.etr_ck.get()) == False or self.etr_ck.get() == '0':
+        if not self.has_ck():
             if len(self.etr_Rk.get()) == 0: return
             if len(self.etr_Rk.get()) != 0 and self.can_convert_to_float(self.etr_Rk.get()) == False: return
             Rk = float(self.etr_Rk.get())
             g=(mu*(1/((1/Ra)+(1/Rl))))/((1/((1/Ra)+(1/Rl)))+ra+(Rk*(mu+1)))
             gdb=(math.log10(g))*20
             aoi =(Ra*(ra+(Rk*(mu+1))))/(Ra+ra+(Rk*(mu+1)))
-            coi = 1/((1/((Ra+ra)/(mu+1)))+(1/Rk))
+            coi = 0 if Rk == 0 else 1/((1/((Ra+ra)/(mu+1)))+(1/Rk))
             self.str_calculations.set('A: %.1f %.1f dB, P: %.2f W, anode output impedance: %d ohms, cathode output impedance: %d ohms' % (g, gdb, self.vq * self.iq / 1000, aoi, coi))
             Cga = self.specs.loc[self.specs['valve']  == valve ]['Cga'].iloc[0]
             CgAEA = self.specs.loc[self.specs['valve']  == valve ]['CgAEA'].iloc[0]
             Cf = 0
             if len(self.str_cf.get()) != 0 and self.can_convert_to_float(self.str_cf.get()) == TRUE:
                 Cf = float(self.str_cf.get())
-            total_input_capacitance = CgAEA +((Cf+Cga)*g)
-            self.str_calculations.set(self.str_calculations.get() + ', Total_Input_Capacitance: %d pf' % total_input_capacitance)
-        elif len(self.etr_ck.get()) != 0 and self.can_convert_to_float(self.etr_ck.get()) != False:
+            miller_capacitance = (Cf+Cga)*(g+1)
+            total_input_capacitance = CgAEA + miller_capacitance
+            self.str_calculations.set(self.str_calculations.get() + ', Total_Input_Capacitance: %d pf (Miller: %d pf)' % (total_input_capacitance, miller_capacitance))
+            self.calculate_cutoff(aoi, total_input_capacitance, mu, ra)
+        else:
             gcc=(mu*(1/((1/Ra)+(1/Rl))))/((1/((1/Ra)+(1/Rl)))+ra)
             gdb=(math.log10(gcc))*20
             aoi = (Ra*ra)/(Ra+ra)
@@ -688,8 +710,10 @@ class mclass:
             Cf = 0
             if len(self.str_cf.get()) != 0 and self.can_convert_to_float(self.str_cf.get()) == TRUE:
                 Cf = float(self.str_cf.get())
-            total_input_capacitance = CgAEA +((Cf+Cga)*gcc)
-            self.str_calculations.set(self.str_calculations.get() + ', Total_Input_Capacitance: %d pf' % total_input_capacitance)
+            miller_capacitance = (Cf+Cga)*(gcc+1)
+            total_input_capacitance = CgAEA + miller_capacitance
+            self.str_calculations.set(self.str_calculations.get() + ', Total_Input_Capacitance: %d pf (Miller: %d pf)' % (total_input_capacitance, miller_capacitance))
+            self.calculate_cutoff(aoi, total_input_capacitance, mu, ra)
 
 
         """
@@ -698,21 +722,92 @@ class mclass:
         gdb=(LOG10(g))*20
         anode output impedance =(Ra*(ra+(Rk*(mu+1))))/(Ra+ra+(Rk*(mu+1)))
         cathode output impedance = 1/((1/((Ra+ra)/(mu+1)))+(1/Rk))
-        total input capacitance = Cgaea +((Cf+Cga)*g)
+        total input capacitance = Cgaea +((Cf+Cga)*(g+1))
         #####################################
         #con cap
         gcc=(mu*(1/((1/Ra)+(1/Rl))))/((1/((1/Ra)+(1/Rl)))+ra)
         gdb=(LOG10(gcc))*20
         anode output impedance = (Ra*ra)/(Ra+ra)
-        total input capacitance = Cgaea +((Cf+Cga)*gcc)
+        total input capacitance = Cgaea +((Cf+Cga)*(gcc+1))
         #####################################
-        HF roll-off due to grid stopping (-3dB) (Hz) =1/(2*PI()*(Total Input Capacitance/1000000000000)*Rg)
-        LF output roll-off due to Co and Rl  (-3dB) (Hz) =1/(2*PI()*(Anode Output Impedance con CAP+Rl)*(Co/1000000000))
-        Half boost freq. Hz=(1/(2*PI()*Rk*(Ck/1000000)))*(1+((Rk*mu+1)/((2*(Ra+ra))+(0.5*(Rk*mu+1)))))^0.5
+        cutoff frequencies: see calculate_cutoff
         """
+
+    # cutoff frequencies. Each one is calculated on its own, as if the others did not exist
+    def calculate_cutoff(self, zo, cin, mu, ra):
+        Ra = float(self.etr_Ra.get())
+        Rl = float(self.etr_rl.get())
+        Rk = float(self.etr_Rk.get())
+        res = []
+
+        # low frequencies: Co with anode output impedance + Rl (-3dB)
+        if self.etr_co.get().strip() != '':
+            Co = float(self.etr_co.get()) / 1e9
+            res.append('low (Co): %s -3 dB' % self.format_freq(1/(2*math.pi*(zo+Rl)*Co)))
+
+        # high frequencies: Rg with total input capacitance (-3dB). Source impedance is not included
+        if self.etr_rg.get().strip() != '' and float(self.etr_rg.get()) > 0:
+            Rg = float(self.etr_rg.get())
+            res.append('high (Rg): %s -3 dB' % self.format_freq(1/(2*math.pi*Rg*cin/1e12)))
+
+        # Ck: frequency where gain, in dB, is halfway between the bypassed and unbypassed values
+        if self.has_ck() and Rk > 0:
+            Ck = float(self.etr_ck.get()) / 1e6
+            step = 1 + Rk*(mu+1)/(1/((1/Ra)+(1/Rl)) + ra)
+            res.append('Ck half boost: %s -%.1f dB' % (self.format_freq(math.sqrt(step)/(2*math.pi*Rk*Ck)), 10*math.log10(step)))
+
+        # anode to ground is what a multimeter reads, Vq is anode to cathode
+        text = 'Q: anode to ground: %.1f V, mu: %.1f, ra: %d ohms%s' % (self.vq - self.vgk, mu, ra, self.mu_ra_note)
+        if res: text += ' | Cutoff: ' + ', '.join(res)
+        self.str_cutoff.set(text)
+
+    def format_freq(self, f):
+        if f >= 1000: return '%.1f kHz' % (f/1000)
+        if f >= 100: return '%.0f Hz' % f
+        return '%.1f Hz' % f
 
 window = Tk()
 window.title('andmarti Load Line Plotter')
 #window.state('zoomed')
 start = mclass(window)
 window.mainloop()
+
+# CHANGELOG
+# ---------
+# 2026-12-17 - bug fixes (calculation formulas were not changed)
+#  - Rl is mandatory.
+#  - Parameters are validated. If one is invalid, the plot and the previous
+#    results are cleared and the reason is shown in red.
+#  - Input swing: points without data (NaN) are no longer taken as crossings
+#    with the load line. A message is shown if the swing is out of the range
+#    of the valve curves, or if the grid goes positive.
+#  - 2HD is only shown if both ends of the current swing exist. It used to
+#    keep the previous swing when the swing was disabled.
+#  - Ck = 0.0 is now the same as 0 or empty (no bypass capacitor).
+#  - Xmax and Ymax accept decimals, and Y axis ticks adapt to Ymax.
+#  - Rk = 0 is accepted: the operating point is on the 0V grid curve.
+#  - A message is shown if there is no operating point, instead of crashing.
+#  - Grid curves use monotone interpolation (PCHIP), so they never go below
+#    0 mA, and they are drawn up to the edge of the plot or their last point.
+#
+# 2026-12-17 - new features
+#  - Cutoff frequencies: Co with Rl, Rg with input capacitance, and Ck.
+#  - The Miller part of the total input capacitance is shown.
+#  - Rg and Co are validated. Leave them empty to skip their cutoff frequency.
+#
+# 2026-12-17 - calculations
+#  - One valve model, interpolated from valves_data.csv, is used for everything.
+#    It replaces the parabolic fit (operating point) and griddata (swing), whose
+#    differences showed up as false 2HD.
+#  - DC load line: Ra + Rk (it was only Ra).
+#  - mu and ra are calculated at the operating point. valves_specs.csv values
+#    are only used if the curves are not enough.
+#  - AC load line with Ra in parallel with Rl. The swing is calculated on it, and
+#    includes cathode feedback if there is no Ck.
+#  - 2HD is an estimate: it is very sensitive to reading errors in the curves.
+#  - Miller capacitance uses A + 1.
+#  - Anode to ground voltage, mu and ra are shown.
+#
+# 2026-12-17 - others
+#  - QUIT closes the window instead of creating a second one.
+#  - README: added pandas, numpy and pillow to the requirements.

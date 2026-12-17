@@ -46,6 +46,9 @@ Every dollar helps a lot! Thank you!
 I run this on GNU/Linux but you can run it on Windows as well.
  - `python`
  - `matplotlib`
+ - `numpy`
+ - `pandas`
+ - `pillow`
  - `tkinter (tk)`
  - `scipy`
 
