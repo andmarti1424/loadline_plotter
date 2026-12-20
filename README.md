@@ -11,7 +11,14 @@ It draws the anode curves of a triode with its load lines, finds the operating p
 **common cathode stage with cathode bias**, and calculates gain, impedances, input
 capacitance, cutoff frequencies and an estimate of second harmonic distortion.
 
-Included valves: E88CC, ECC81, ECC82, ECC83, ECC85 (6AQ8) and 12AY7.
+Included valves: E88CC, ECC81, ECC82, ECC83, ECC85 (6AQ8), ECC99 and 12AY7.
+
+There are three versions of the ECC85:
+ - `ECC85-PHILIPS-1954`: digitized from the 1954 datasheet.
+ - `ECC85-PHILIPS-1969`: digitized from the 1969 datasheet, which has more current for the same voltages.
+ - `ECC85-EH`: from the Electro-Harmonix 6AQ8EH datasheet (current production). It has less current and mu.
+   mu and ra in `valves_specs.csv` were calculated from its curves, because the datasheet only has limits.
+
 You can [add your own](#adding-valves).
 
 - [Requirements](#requirements)
@@ -127,7 +134,9 @@ above 0 gives the same result. Its value is only used to calculate `Ck half boos
 
 Each cutoff frequency is calculated on its own. If two of them are close, the real one is worse.
 
-The red numbers next to the checkboxes are the voltage and current under the mouse.
+When the mouse is over the plot, a label next to it shows the plate voltage and current of that point,
+and dashed lines go from there to both axes.
+The same values are in red, next to the checkboxes.
 
 ## Reading the plot
 | Line | What it is |

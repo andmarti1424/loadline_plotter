@@ -65,6 +65,14 @@ class mclass:
         self.canvas = FigureCanvasTkAgg(self.fig, master=self.window)
         self.canvas.get_tk_widget().grid(row=1, column=4, rowspan=44, columnspan=3, sticky=W, padx=0, pady=0)
         self.canvas.mpl_connect('motion_notify_event', self.motion_hover)
+        self.canvas.mpl_connect('figure_leave_event', self.hide_hover)
+
+        # values next to the mouse. It is a label over the plot, so moving the mouse
+        # doesn't redraw the plot, and it is not included in the exported image
+        self.lbl_hover = Label(self.canvas.get_tk_widget(), font=('Courier New', 11, 'bold'), fg='red', bg='white',
+                               justify=LEFT, borderwidth=1, relief='solid', padx=4, pady=2)
+        # dashed lines from the mouse to both axes, also drawn over the plot
+        self.hover_lines = [self.canvas.get_tk_widget().create_line(0, 0, 0, 0, fill='red', dash=(4, 4), state='hidden') for i in range(2)]
         self.ax.grid(which="both", axis='both', color='slategray', linestyle='--', linewidth=0.7, alpha=0.5)
         self.ax.set_ylabel('Ia, mA', fontsize=16, loc='center', labelpad=20)
         self.ax.set_xlabel('Va, V', fontsize=16, loc='center',  labelpad=20)
@@ -74,9 +82,9 @@ class mclass:
         self.lbl_valve.grid(row=1, column=0, sticky=W, padx=50, pady=5)
         self.str_valve = StringVar()
         self.str_valve.set(DEFAULT_VALVE)
-        self.cmb_valve = ttk.Combobox(window, values=self.df['valve'].drop_duplicates().values.tolist(), textvariable=self.str_valve, font=('Courier New', 12), width=13)
+        self.cmb_valve = ttk.Combobox(window, values=self.df['valve'].drop_duplicates().values.tolist(), textvariable=self.str_valve, font=('Courier New', 12), width=20)
         self.cmb_valve['state'] = 'readonly'
-        self.cmb_valve.grid(row=1, column=1, sticky=W, padx=5, pady=5)
+        self.cmb_valve.grid(row=1, column=1, columnspan=2, sticky=W, padx=5, pady=5)
         self.cmb_valve.bind('<<ComboboxSelected>>', self.valve_changed)
 
         # Vs
@@ -549,6 +557,33 @@ class mclass:
             self.txt_coordinates.insert(END, "(%s V, %s mA)" % (x, y))
             self.txt_coordinates.config(state=DISABLED)
 
+            self.lbl_hover.config(text='Vak: %.1f V\nIa:  %.2f mA' % (event.xdata, event.ydata))
+            # to the upper right of the mouse, or to the other side if it doesn't fit
+            plot = self.canvas.get_tk_widget()
+            width = self.lbl_hover.winfo_reqwidth()
+            height = self.lbl_hover.winfo_reqheight()
+            left = event.guiEvent.x + 14
+            top = event.guiEvent.y - height - 10
+            if left + width > plot.winfo_width(): left = event.guiEvent.x - width - 14
+            if top < 0: top = event.guiEvent.y + 18
+            self.lbl_hover.place(x=left, y=top)
+
+            # in matplotlib y = 0 is at the bottom, in tkinter it is at the top
+            x = event.x
+            y = self.fig.bbox.height - event.y
+            x_axis = self.fig.bbox.height - self.ax.bbox.y0
+            y_axis = self.ax.bbox.x0
+            for line, coords in zip(self.hover_lines, ((x, y, x, x_axis), (x, y, y_axis, y))):
+                plot.coords(line, *coords)
+                plot.itemconfigure(line, state='normal')
+                plot.tag_raise(line)
+        else:
+            self.hide_hover()
+
+    def hide_hover(self, event=None):
+        self.lbl_hover.place_forget()
+        for line in self.hover_lines: self.canvas.get_tk_widget().itemconfigure(line, state='hidden')
+
     # returns an error message, or an empty string if every parameter is valid
     def check_parameters(self):
         # name, entry, mandatory, zero allowed
@@ -974,3 +1009,8 @@ window.mainloop()
 #
 # 2026-12-17 - export
 #  - EXPORT saves the plot (.png) and the parameters and results (.csv).
+#
+# 2026-12-20
+#  - Wider valve list, for longer names.
+#  - Plate voltage and current are shown next to the mouse when it is over the plot,
+#    with dashed lines to both axes.
