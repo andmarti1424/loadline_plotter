@@ -28,7 +28,8 @@ but differ up to 30 % at low plate voltage and near Vg = 0:
  - `12BH7A-JJ`: from the JJ Electronic datasheet (current production).
  - `12BH7A-EH`: from the Electro-Harmonix datasheet (current production). Curves only up to 300 V.
    mu and ra in `valves_specs.csv` were calculated from its curves.
- Capacitances of all three are from the Tung-Sol datasheet, because the others don't have them.
+
+Capacitances of all three are from the Tung-Sol datasheet, because the others don't have them.
 
 You can [add your own](#adding-valves).
 
@@ -117,8 +118,12 @@ above 0 gives the same result. Its value is only used to calculate `Ck half boos
 | `CLEAR` | Clears the plot. Values and results are kept. |
 | `EXPORT` | Saves the plot and the results. See [Exporting](#exporting). |
 | `QUIT` | Closes the program. |
+| `?` (blue circle) | Opens the help: everything in this README, inside the program. |
 
 ## Results
+
+The two result lines under the plot show each result in its own color, so they are easier to find.
+If something is wrong, the first line shows the error in red.
 
 ### Operating point (no signal)
 | Result | What it is |
@@ -138,6 +143,8 @@ above 0 gives the same result. Its value is only used to calculate `Ck half boos
 | `cathode output impedance` | Impedance seen at the cathode. Only shown without Ck. |
 | `Total_Input_Capacitance` | Capacitance seen at the grid. The Miller part is between parentheses. |
 | `2HD` | Estimated second harmonic distortion for the input signal. See [Limits](#limits). |
+| `Swing, anode to ground` | Lowest and highest anode voltage to ground with the input signal, and the difference in Vpp. This is the output signal that goes through Co. Only with `input signal swing` checked and no `Swing:` message. |
+| `Vak`, `cathode` (Vpp) | Only without Ck: the anode to cathode swing and the cathode swing. See the formula below. |
 | `Q: mu, ra` | mu and ra **at the operating point**. They are usually different from the datasheet ones, which are for one specific current. |
 | `Cutoff: low (Co)` | Low frequency where the output is 3 dB down (71 % of the voltage), because of Co. |
 | `Cutoff: high (Rg)` | High frequency where the output is 3 dB down, because of Rg and the input capacitance. |
@@ -170,7 +177,8 @@ Press `EXPORT` and choose a name. Two files are saved with that name:
 
  - The extension is added by the program. If any of the two files exists, it asks before replacing them.
  - If a parameter is not valid, nothing is saved.
- - Swing and 2HD are only included if `input signal swing` is checked.
+ - Swing, output swing (anode to ground min, max and Vpp, Vak, cathode and Ia) and 2HD are only included
+   if `input signal swing` is checked.
  - The csv follows the regional settings of your computer, so that a spreadsheet can open it
    directly: where decimals are written with a comma, it uses `;` as separator and `,` for
    decimals. Otherwise, it uses `,` as separator and `.` for decimals.
@@ -229,9 +237,56 @@ for each one, and compare the csv files in a spreadsheet.
 
 ## How it is calculated
 Everything comes from the points in `valves_data.csv`. There isn't a mathematical model of the
-valve: the program interpolates Va between the curves at constant Ia, because in a triode Va is
-almost linear with Vg. Above its last point, a curve is extended only to help with its neighbours.
+valve: the program interpolates between the points that you read from the datasheet.
 
+### The curves
+- Each grid curve is read as Va as a function of Ia, and joined with a monotone cubic interpolation
+  (PCHIP), which goes through every point and never makes waves between them.
+- If two consecutive points have the same current (for example several points at 0 mA), only the
+  last one is used.
+- Curves end at different currents. Above its last point, each curve is extended with the triode
+  law, where Va is linear with Ia^(2/3), up to 10 % above the highest current in the file.
+  This extension is never used as data by itself: it only helps to interpolate its neighbours
+  where it ends, so that there are no jumps.
+
+### Between the curves
+For a grid voltage Vg and a current Ia, the program takes the Va of each curve at that Ia and
+interpolates across Vg (also with PCHIP), because at constant Ia, Va is almost linear with Vg in a
+triode. It is only done where at least two curves reach that Ia with real points and Vg is between
+them. Outside of that the result is "out of range": values are never guessed beyond the curves.
+`Show interpolation` draws the curves calculated in this way for both ends of the swing.
+
+### Operating point (Q)
+The X axis is the voltage between anode and cathode (Vak), so the DC load line includes Rk:
+Vak = Vsupply - Ia·(Ra+Rk). The cathode line is Vgk = -Ia·Rk.
+Q is the current where the point of the valve with Vgk = -Ia·Rk falls on the DC load line. The
+program tries 300 currents from 0 to the end of the load line (or the top of the curves), finds
+where the difference changes sign and refines it with Brent's method. Then:
+- Vak (Vq) = Vsupply - Iq·(Ra+Rk)
+- Vgk = -Iq·Rk
+- Va to ground = Vak + Iq·Rk
+
+### Swing
+The input signal is a sine of `input signal` mVpp, so each peak is ±mVpp/2000 V. For each peak,
+the program looks for the current where the valve meets the AC load line:
+- Vgk(Ia) = Vgk at Q + peak - (Ia-Iq)·Rk. The last term is only used without Ck, because then the
+  cathode follows the signal.
+- Vak(Ia) = Vq - (Ia-Iq)·(Rac+Rk) without Ck, or Vq - (Ia-Iq)·Rac with Ck.
+It is solved in the same way as Q, choosing the solution closest to Iq. The messages:
+- `grid goes positive`: at the positive peak, Vgk would still be above 0 V where the valve meets
+  the AC load line.
+- `valve cuts off`: at the negative peak, the valve doesn't conduct anywhere on the AC load line.
+- `out of range of the valve curves`: the solution would be outside of the curves.
+
+### mu and ra
+They are measured on the curves at Q, as small differences:
+- mu = -dVa/dVg at constant Ia = Iq, with Vg from Vgk-0.1 V to Vgk+0.1 V.
+- ra = dVa/dIa at constant Vg = Vgk, with Ia from 0.95·Iq to 1.05·Iq.
+If one side is out of range, only the other side is used. If that is not possible either, or the
+result is not positive, the datasheet values of `valves_specs.csv` are used and `(datasheet)` is
+shown next to them.
+
+### Formulas
 `Rac` is Ra in parallel with Rl.
 
 | | Without Ck | With Ck |
@@ -242,14 +297,21 @@ almost linear with Vg. Above its last point, a curve is extended only to help wi
 | Anode output impedance | Ra in parallel with (ra+Rk·(mu+1)) | Ra in parallel with ra |
 | Cathode output impedance | Rk in parallel with (Rac+ra)/(mu+1) | not shown |
 
-- **mu** = -dVa/dVg at constant Ia, and **ra** = dVa/dIa at constant Vg, both at Q.
+- **A in dB** = 20·log10(A)
 - **P** = Vak·Iq
 - **Miller capacitance** = (Cga+Cf)·(A+1)
 - **Total input capacitance** = CgAEA + Miller capacitance
-- **2HD, %** = 100·|AB-BC| / (2·(AB+BC)), where AB and BC are the voltages from Q to each end of the swing.
+- **2HD, %** = 100·|AB-BC| / (2·(AB+BC)). A, B and C are the Vak at the positive peak, at Q and at the
+  negative peak: AB = B-A and BC = C-B. A perfectly linear valve gives AB = BC, so 0 %.
+- **Output swing.** Each end of the swing has a Vak and an Ia. With Ck the cathode stays at Iq·Rk, so
+  anode to ground = Vak + Iq·Rk, and its swing is the same as the Vak swing. Without Ck the cathode
+  follows the signal: cathode = Ia·Rk, anode to ground = Vak + Ia·Rk. As Ia goes up when Vak goes down,
+  anode to ground swing = Vak swing - Ia swing·Rk = Vak swing - cathode swing.
 - **Low cutoff** = 1 / (2·pi·(anode output impedance+Rl)·Co)
 - **High cutoff** = 1 / (2·pi·Rg·total input capacitance)
 - **Ck half boost** = sqrt(1+Rk·(mu+1)/(Rac+ra)) / (2·pi·Rk·Ck)
+  and its drop in dB is 10·log10(1+Rk·(mu+1)/(Rac+ra)): half of the gain lost without Ck, in dB.
+- **Pmax line** (red, dashed): Ia = 1000·Pmax/Va, from the `Pmax` line of `valves_data.csv`.
 
 ## Limits
 - **Results are as good as the curves.** Q and A are reliable. 2HD is only an order of magnitude,
