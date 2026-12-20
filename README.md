@@ -13,9 +13,12 @@ capacitance, cutoff frequencies and an estimate of second harmonic distortion.
 
 Included valves: E88CC, ECC81, ECC82, ECC83, ECC85 (6AQ8), ECC99, 12AY7 and 12BH7A.
 
-There are three versions of the ECC85:
+There are four versions of the ECC85:
  - `ECC85-PHILIPS-1954`: digitized from the 1954 datasheet.
  - `ECC85-PHILIPS-1969`: digitized from the 1969 datasheet, which has more current for the same voltages.
+ - `ECC85-MATSUSHITA`: measured curves of a real Matsushita 6AQ8 (unit 1 of tube No. 2). Very similar to
+   `ECC85-PHILIPS-1954` (about 6 % more current), which confirms that one as a typical ECC85.
+   Its mu (58.5) and ra (9.22 k) in `valves_specs.csv` were measured on the same unit (gm 6.35 mA/V).
  - `ECC85-EH`: from the Electro-Harmonix 6AQ8EH datasheet (current production). It has less current and mu.
    mu and ra in `valves_specs.csv` were calculated from its curves, because the datasheet only has limits.
 
