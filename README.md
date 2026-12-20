@@ -11,13 +11,21 @@ It draws the anode curves of a triode with its load lines, finds the operating p
 **common cathode stage with cathode bias**, and calculates gain, impedances, input
 capacitance, cutoff frequencies and an estimate of second harmonic distortion.
 
-Included valves: E88CC, ECC81, ECC82, ECC83, ECC85 (6AQ8), ECC99 and 12AY7.
+Included valves: E88CC, ECC81, ECC82, ECC83, ECC85 (6AQ8), ECC99, 12AY7 and 12BH7A.
 
 There are three versions of the ECC85:
  - `ECC85-PHILIPS-1954`: digitized from the 1954 datasheet.
  - `ECC85-PHILIPS-1969`: digitized from the 1969 datasheet, which has more current for the same voltages.
  - `ECC85-EH`: from the Electro-Harmonix 6AQ8EH datasheet (current production). It has less current and mu.
    mu and ra in `valves_specs.csv` were calculated from its curves, because the datasheet only has limits.
+
+There are three versions of the 12BH7A. They agree at the typical operating point (250 V, -10.5 V),
+but differ up to 30 % at low plate voltage and near Vg = 0:
+ - `12BH7A-TUNGSOL-1954`: from the original Tung-Sol datasheet. Its curves start at about 1 mA.
+ - `12BH7A-JJ`: from the JJ Electronic datasheet (current production).
+ - `12BH7A-EH`: from the Electro-Harmonix datasheet (current production). Curves only up to 300 V.
+   mu and ra in `valves_specs.csv` were calculated from its curves.
+ Capacitances of all three are from the Tung-Sol datasheet, because the others don't have them.
 
 You can [add your own](#adding-valves).
 

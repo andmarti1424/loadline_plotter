@@ -82,7 +82,7 @@ class mclass:
         self.lbl_valve.grid(row=1, column=0, sticky=W, padx=50, pady=5)
         self.str_valve = StringVar()
         self.str_valve.set(DEFAULT_VALVE)
-        self.cmb_valve = ttk.Combobox(window, values=self.df['valve'].drop_duplicates().values.tolist(), textvariable=self.str_valve, font=('Courier New', 12), width=20)
+        self.cmb_valve = ttk.Combobox(window, values=self.df['valve'].drop_duplicates().values.tolist(), textvariable=self.str_valve, font=('Courier New', 12), width=20, height=20)
         self.cmb_valve['state'] = 'readonly'
         self.cmb_valve.grid(row=1, column=1, columnspan=2, sticky=W, padx=5, pady=5)
         self.cmb_valve.bind('<<ComboboxSelected>>', self.valve_changed)
@@ -1014,3 +1014,4 @@ window.mainloop()
 #  - Wider valve list, for longer names.
 #  - Plate voltage and current are shown next to the mouse when it is over the plot,
 #    with dashed lines to both axes.
+#  - The valve list shows up to 20 valves before the scrollbar.
