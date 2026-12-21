@@ -338,7 +338,9 @@ E88CC, Pmax, 25, 60, 50, 30, 75, 20, 100, 15, 125, 12, 150, 10, 175, 8.571428571
 ```
 
  - At least 2 curves, with at least 2 points each. The more points, the better.
- - Voltage and current must go up along each line.
+ - Voltage and current must go up along each curve. A curve can be split in several lines with
+   the same name and grid voltage (for example, measured and extrapolated points): its points are
+   sorted by voltage.
  - Start each curve at its last point with 0 mA.
  - Include the 0 V curve. Without it, there won't be results close to Vgk = 0.
  - Read the points carefully around the area where you will use the valve: that is what matters most for 2HD.

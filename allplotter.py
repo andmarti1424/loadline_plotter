@@ -445,7 +445,9 @@ current (mA):
     E88CC, Pmax, 25, 60, 50, 30, 75, 20, 100, 15, 125, 12, 150, 10, 175, 8.571428571, 200, 7.5
 
  - At least 2 curves, with at least 2 points each. The more points, the better.
- - Voltage and current must go up along each line.
+ - Voltage and current must go up along each curve. A curve can be split in several lines with
+   the same name and grid voltage (for example, measured and extrapolated points): its points are
+   sorted by voltage.
  - Start each curve at its last point with 0 mA.
  - Include the 0 V curve. Without it, there won't be results close to Vgk = 0.
  - Read the points carefully around the area where you will use the valve: that is what matters
@@ -925,6 +927,11 @@ class mclass:
             for name, g in da.groupby('curve'):
                 x = g['x'].to_numpy(dtype=float)
                 y = g['y'].to_numpy(dtype=float)
+                # a curve can be split in several lines (e.g. measured and extrapolated points):
+                # sort its points by voltage
+                order = np.argsort(x, kind='stable')
+                x = x[order]
+                y = y[order]
                 # if Ia is the same in consecutive points (e.g. 0 mA), keep the last one
                 keep = np.append(np.diff(y) != 0, True)
                 x = x[keep]
@@ -1589,3 +1596,8 @@ window.mainloop()
 #    plot is fast enough when it is redrawn.
 #  - Fixed: the legend could be repeated (e.g. after opening the help), because a refresh could
 #    start inside another one while the plot was being drawn.
+#
+# 2026-12-21
+#  - A curve can be split in several lines of valves_data.csv with the same valve and grid voltage
+#    (for example, measured and extrapolated points from curve_tracer.py): its points are sorted by
+#    voltage before checking them.
