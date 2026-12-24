@@ -2,6 +2,8 @@ import pandas as pd
 import numpy as np
 import math
 import re
+import textwrap
+import tkinter.font as tkfont
 import os
 import csv
 import locale
@@ -209,11 +211,16 @@ cathode output impedance   Impedance seen at the cathode. Only shown without Ck.
 Total_Input_Capacitance    Capacitance seen at the grid. The Miller part is between parentheses.
 2HD                        Estimated second harmonic distortion for the input signal. See
                            Limits.
-Swing, anode to ground     Lowest and highest anode voltage to ground with the input signal, and
-                           the difference in Vpp. This is the output signal that goes through
-                           Co. Only with input signal swing checked and no Swing: message.
-Vak, cathode (Vpp)         Only without Ck: the anode to cathode swing and the cathode swing.
-                           See the formula below.
+Swing, anode to ground     Shown next to the input signal swing checkbox. Lowest and highest
+                           anode voltage to ground with the input signal, and the difference in
+                           Vpp. This is the output signal that goes through Co: the amplified
+                           signal. Only with input signal swing checked and no Swing: message.
+Vak                        Lowest and highest anode to cathode voltage, and the difference in
+                           Vpp. These are the values on the X axis of the plot, because the
+                           valve curves use Vak. With Ck it has the same Vpp as the anode to
+                           ground swing; without Ck it is a bit bigger.
+cathode (Vpp)              Only without Ck: the cathode swing. Anode to ground swing = Vak swing
+                           - cathode swing. See the formula below.
 Q: mu, ra                  mu and ra at the operating point. They are usually different from the
                            datasheet ones, which are for one specific current.
 Cutoff: low (Co)           Low frequency where the output is 3 dB down (71 % of the voltage),
@@ -233,13 +240,16 @@ checkboxes.
 READING THE PLOT
 ================
 Line                 What it is
-------------------   ----------------------------------------------------------------------
+------------------   ---------------------------------------------------------------------------
 Black                Anode curves, one for each grid voltage.
 Blue                 DC load line: every possible point for Vsupply, Ra and Rk.
 Light blue, dashed   AC load line: the same for the signal, which also sees Rl.
 Green                Cathode line: the points where Vgk = -Ia x Rk.
 Red dot              Operating point (Q): where the DC load line and the cathode line meet.
 Orange               Swing: the part of the AC load line used by the input signal.
+Orange, dotted       From both ends of the swing to the X axis. The Vak of each end is written
+                     next to the axis (the same values as Vak next to the input signal swing
+                     checkbox).
 Red, dashed          Maximum anode dissipation. Q should be below it.
 
 
@@ -446,8 +456,8 @@ current (mA):
 
  - At least 2 curves, with at least 2 points each. The more points, the better.
  - Voltage and current must go up along each curve. A curve can be split in several lines with
-   the same name and grid voltage (for example, measured and extrapolated points): its points are
-   sorted by voltage.
+   the same name and grid voltage (for example, measured and extrapolated points): its points
+   are sorted by voltage.
  - Start each curve at its last point with 0 mA.
  - Include the 0 V curve. Without it, there won't be results close to Vgk = 0.
  - Read the points carefully around the area where you will use the valve: that is what matters
@@ -688,6 +698,11 @@ class mclass:
         self.lbl_cutoff.grid(row = 5, column = 0, columnspan=62, sticky='W')
 
         # cursor position
+        # output swing, next to its checkbox
+        self.str_swing = StringVar()
+        self.lbl_swing = self.colored_line(fm, self.str_swing)
+        self.lbl_swing.grid(row = 1, column = 2, columnspan=50, padx=40, sticky='W')
+
         self.txt_coordinates = Text(fm, bd=0, bg=window['bg'], fg='red', height=1, wrap="none", state="normal", font=('Courier New', 12), background=self.window['bg'])
         self.txt_coordinates.grid(row = 2, column = 2, columnspan=50, padx=40, sticky='W')
         self.txt_coordinates.config(highlightthickness = 0, borderwidth=0)
@@ -1125,7 +1140,11 @@ class mclass:
         return txt
 
     def paint_line(self, txt, text):
-        txt.config(state=NORMAL, width=max(len(text), 1))
+        # if the line is wider than the screen it goes on in a second line: a wider window would be
+        # cut on the left
+        chars = max(40, (self.window.winfo_screenwidth() - 40) // max(1, tkfont.Font(font=txt.cget('font')).measure('0')))
+        lines = textwrap.wrap(text, chars, break_long_words=False) or ['']
+        txt.config(state=NORMAL, width=max(min(len(text), chars), 1), height=len(lines), wrap='word')
         txt.delete('1.0', END)
         if txt.cget('fg') == 'red':
             txt.insert(END, text, 'error')
@@ -1152,6 +1171,7 @@ class mclass:
         self.str_Iq.set('')
         self.str_Vgk.set('')
         self.str_cutoff.set('')
+        self.str_swing.set('')
         self.lbl_calculations.config(fg='red')
         self.str_calculations.set('Error: ' + message)
 
@@ -1173,6 +1193,7 @@ class mclass:
             self.refreshing = False
 
     def refresh_plot(self):
+        self.str_swing.set('')
         # forget results from previous plot
         self.swingl = NONE
         self.swingr = NONE
@@ -1274,6 +1295,13 @@ class mclass:
         # plot input signal swing
         if self.swingl != NONE and self.swingr != NONE and self.chk_input_signal_swing_var.get() == 1:
             self.ax.plot([self.swingl[2], self.swingr[2]], [self.swingl[1], self.swingr[1]], '-', color='orange', linewidth=2.7)
+            # vertical lines from both ends of the swing to the X axis, with their anode voltage (Vak)
+            left, right = sorted((self.swingl, self.swingr), key=lambda end: end[2])
+            for end, side in ((left, -1), (right, 1)):
+                self.ax.plot([end[2], end[2]], [0, end[1]], ':', color='darkorange', linewidth=1.5)
+                self.ax.annotate('%.1f V' % end[2], xy=(end[2], 0), xytext=(4 * side, 4), textcoords='offset points',
+                                 ha='left' if side > 0 else 'right', va='bottom', fontsize=10, fontweight='bold',
+                                 color='darkorange', bbox=dict(boxstyle='round,pad=0.2', fc='white', ec='darkorange', lw=0.8))
 
         # plot quiscient at the end
         self.ax.plot(self.vq, self.iq, 'ro', markersize=6)
@@ -1320,13 +1348,17 @@ class mclass:
         va = sorted(end[2] + vk(end[1]) for end in (self.swingl, self.swingr))
         vak = sorted(end[2] for end in (self.swingl, self.swingr))
         ia = sorted(end[1] for end in (self.swingl, self.swingr))
-        text = 'Swing, anode to ground: %.1f to %.1f V (%.1f Vpp)' % (va[0], va[1], va[1] - va[0])
+        # the X axis of the plot is Vak, so its values are shown too
+        text = 'Swing, anode to ground: %.1f to %.1f V (%.1f Vpp), Vak: %.1f to %.1f V (%.1f Vpp)' % (
+            va[0], va[1], va[1] - va[0], vak[0], vak[1], vak[1] - vak[0])
         if not self.has_ck() and Rk > 0:
-            text += ', Vak: %.1f Vpp, cathode: %.1f Vpp' % (vak[1] - vak[0], (ia[1] - ia[0]) * Rk / 1000)
-        self.str_cutoff.set(text + ' | ' + self.str_cutoff.get())
+            text += ', cathode: %.1f Vpp' % ((ia[1] - ia[0]) * Rk / 1000)
+        self.str_swing.set(text)
         self.results.append(('Output swing, anode to ground, min', '%.2f' % va[0], 'V'))
         self.results.append(('Output swing, anode to ground, max', '%.2f' % va[1], 'V'))
         self.results.append(('Output swing, anode to ground', '%.2f' % (va[1] - va[0]), 'Vpp'))
+        self.results.append(('Output swing, Vak, min', '%.2f' % vak[0], 'V'))
+        self.results.append(('Output swing, Vak, max', '%.2f' % vak[1], 'V'))
         self.results.append(('Output swing, Vak', '%.2f' % (vak[1] - vak[0]), 'Vpp'))
         self.results.append(('Output swing, cathode', '%.2f' % ((vk(ia[1]) - vk(ia[0])) if Rk > 0 else 0), 'Vpp'))
         self.results.append(('Output swing, Ia', '%.3f' % (ia[1] - ia[0]), 'mApp'))
@@ -1601,3 +1633,12 @@ window.mainloop()
 #  - A curve can be split in several lines of valves_data.csv with the same valve and grid voltage
 #    (for example, measured and extrapolated points from curve_tracer.py): its points are sorted by
 #    voltage before checking them.
+#
+# 2026-12-24
+#  - With input signal swing checked, dotted lines go from both ends of the swing to the X axis, with
+#    their anode voltage (Vak) written next to the axis.
+#  - The swing line also shows the Vak swing (min, max and Vpp), the same values as on the X axis.
+#    It is exported too.
+#  - The output swing is now shown next to the input signal swing checkbox, so the result lines are
+#    shorter. Before, the window could be wider than the screen and be cut on the left. If a result
+#    line is still wider than the screen, it goes on in a second line.

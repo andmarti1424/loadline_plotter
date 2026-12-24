@@ -143,8 +143,9 @@ If something is wrong, the first line shows the error in red.
 | `cathode output impedance` | Impedance seen at the cathode. Only shown without Ck. |
 | `Total_Input_Capacitance` | Capacitance seen at the grid. The Miller part is between parentheses. |
 | `2HD` | Estimated second harmonic distortion for the input signal. See [Limits](#limits). |
-| `Swing, anode to ground` | Lowest and highest anode voltage to ground with the input signal, and the difference in Vpp. This is the output signal that goes through Co. Only with `input signal swing` checked and no `Swing:` message. |
-| `Vak`, `cathode` (Vpp) | Only without Ck: the anode to cathode swing and the cathode swing. See the formula below. |
+| `Swing, anode to ground` | Shown next to the `input signal swing` checkbox. Lowest and highest anode voltage to ground with the input signal, and the difference in Vpp. This is the output signal that goes through Co: the amplified signal. Only with `input signal swing` checked and no `Swing:` message. |
+| `Vak` | Lowest and highest anode to cathode voltage, and the difference in Vpp. These are the values on the X axis of the plot, because the valve curves use Vak. With Ck it has the same Vpp as the anode to ground swing; without Ck it is a bit bigger. |
+| `cathode` (Vpp) | Only without Ck: the cathode swing. Anode to ground swing = Vak swing - cathode swing. See the formula below. |
 | `Q: mu, ra` | mu and ra **at the operating point**. They are usually different from the datasheet ones, which are for one specific current. |
 | `Cutoff: low (Co)` | Low frequency where the output is 3 dB down (71 % of the voltage), because of Co. |
 | `Cutoff: high (Rg)` | High frequency where the output is 3 dB down, because of Rg and the input capacitance. |
@@ -165,6 +166,7 @@ The same values are in red, next to the checkboxes.
 | Green | Cathode line: the points where Vgk = -Ia x Rk. |
 | Red dot | Operating point (Q): where the DC load line and the cathode line meet. |
 | Orange | Swing: the part of the AC load line used by the input signal. |
+| Orange, dotted | From both ends of the swing to the X axis. The Vak of each end is written next to the axis (the same values as `Vak` next to the `input signal swing` checkbox). |
 | Red, dashed | Maximum anode dissipation. Q should be below it. |
 
 ## Exporting
